@@ -100,8 +100,21 @@ def _span(seconds: float) -> str:
     if seconds < 3600:
         return f"{int(seconds // 60)} دقيقة"
     return f"{int(seconds // 3600)} ساعة"
+def _clip_seconds(path) -> float:
+    """How long a saved clip runs, read from the file itself."""
+    try:
+        cap = cv2.VideoCapture(str(path))
+        fps = cap.get(cv2.CAP_PROP_FPS) or 0
+        frames = cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0
+        cap.release()
+        if fps > 0 and frames > 0:
+            return float(frames) / float(fps)
+    except Exception:
+        pass
+    return 0.0
 
 @dataclass
+
 class Event:
     """One visit: when it started, the clip and the snapshot."""
 
@@ -310,12 +323,18 @@ class SecurityMode:
                        reverse=True)
         for path in found[:50]:
             snap = path.with_suffix(".jpg")
+            stamp = path.stat().st_mtime
+            seconds = _clip_seconds(path)
             self.events.append(Event(
-                started=path.stat().st_mtime,
+                started=stamp - seconds,
                 clip=path,
                 snapshot=snap if snap.exists() else None,
-                ended=path.stat().st_mtime,
+                ended=stamp,
             ))
+        if self.events:
+            # the page and the panel say when the last thing happened, even
+            # right after a restart, instead of "nothing yet"
+            self.last_event_at = self.events[0].started
 
     def bytes_used(self) -> int:
         total = 0
@@ -674,9 +693,12 @@ class SecurityMode:
         rows = []
         for event in self.events[:12]:
             snap = f'<img src="/snap/{event.snapshot.name}" alt="">' if event.snapshot else ""
+            source = "كاميرا" if event.source == "camera" else "حساس"
             rows.append(
-                f'<li>{snap}<div><b>{html.escape(datetime.fromtimestamp(event.started).strftime("%Y-%m-%d %H:%M:%S"))}</b>'
-                f'<span>{round(event.duration)}s · {html.escape(event.source)}</span>'
+                f'<li>{snap}<div><b><span dir="ltr">'
+                f'{html.escape(datetime.fromtimestamp(event.started).strftime("%Y-%m-%d %H:%M:%S"))}'
+                f'</span></b>'
+                f'<span>{round(event.duration)} ثانية · {source}</span>'
                 f'<a href="/clip/{event.clip.name}">شغّل المقطع</a></div></li>')
         if not rows:
             rows.append('<li class="empty">مفيش أحداث لسه</li>')

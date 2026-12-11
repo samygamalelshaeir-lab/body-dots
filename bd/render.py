@@ -287,7 +287,10 @@ class Renderer:
         sensor_line, sensor_ok = (mode.sensor_status() if hasattr(mode, "sensor_status")
                                   else ("", True))
         clips = len(mode.events)
-        mb = mode.bytes_used() / (1024 * 1024)
+        total = mode.bytes_used()
+        # a couple of short clips are kilobytes, not "0 ميجا"
+        size = (f"{total / (1024 * 1024):.0f} ميجا" if total >= 1024 * 1024
+                else f"{total / 1024:.0f} كيلو")
         last = ("لسه مفيش" if not mode.last_event_at else
                 datetime.fromtimestamp(mode.last_event_at).strftime("%H:%M:%S"))
         camera = "الكاميرا شغالة" if mode.camera_ok else "الكاميرا مش شغالة"
@@ -295,7 +298,7 @@ class Renderer:
             camera += " · الجهاز ممكن ينام"
         lines = [
             f"آخر حدث: {last}",
-            f"مقاطع محفوظة: {clips} · {mb:.0f} ميجا",
+            f"مقاطع محفوظة: {clips} · {size}",
             f"بيتحفظ {int(mode.settings['retention_days'])} يوم وبعدها بيتمسح",
             camera,
         ]
@@ -536,11 +539,15 @@ class Renderer:
             self.text.draw(frame, detail, (28, detail_top + 17), DIM,
                            anchor="lc", size=self.small_size)
 
-        # top right: fps and the camera size
+        # fps and the camera size. The security panel owns the top right, so
+        # while it is up these move to the bottom right instead of printing
+        # over its title.
+        security_up = bool(getattr(getattr(self, "security", None), "active", False))
+        fps_xy = (width - 16, height - 62) if security_up else (width - 16, 16)
         if self.settings.get("show_fps", True):
-            self.text.draw(frame, f"{fps:.0f} إطار/ث", (width - 16, 16), DIM, anchor="rt",
+            self.text.draw(frame, f"{fps:.0f} إطار/ث", fps_xy, DIM, anchor="rt",
                            size=self.small_size)
-        if resolution and self.settings.get("show_debug", True):
+        if resolution and self.settings.get("show_debug", True) and not security_up:
             self._latin(frame, f"{resolution[0]}x{resolution[1]}", (width - 16, 40), 0.45,
                         shade(DIM, 0.8), 1, "rt")
 
