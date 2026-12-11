@@ -67,6 +67,40 @@ class Person:
         return min(visible, key=lambda point: point[1])[:2]
 
 
+def body_box(landmarks) -> tuple[float, float, float, float]:
+    """The box a body's visible joints occupy, in frame fractions."""
+    xs = [point[0] for point in landmarks]
+    ys = [point[1] for point in landmarks]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def same_body(first: "Person", second: "Person") -> bool:
+    """True when two detections are the same body reported twice.
+
+    MediaPipe can report one person twice in a single frame, and the zoomed
+    passes can report the same person again. Two detections of one body sit on
+    top of each other, so their boxes overlap almost completely; two different
+    people standing close still keep most of their own box.
+    """
+    ax0, ay0, ax1, ay1 = body_box(first.landmarks)
+    bx0, by0, bx1, by1 = body_box(second.landmarks)
+    overlap_w = max(0.0, min(ax1, bx1) - max(ax0, bx0))
+    overlap_h = max(0.0, min(ay1, by1) - max(ay0, by0))
+    overlap = overlap_w * overlap_h
+    area_a = max(1e-9, (ax1 - ax0) * (ay1 - ay0))
+    area_b = max(1e-9, (bx1 - bx0) * (by1 - by0))
+    if overlap / min(area_a, area_b) > 0.55:
+        return True
+
+    # a body seen only partly (behind a sofa) has a smaller box, so also look
+    # at how far apart the two hip centres are next to the size of the body
+    ax, ay = first.hip_centre()
+    bx, by = second.hip_centre()
+    gap = ((ax - bx) ** 2 + (ay - by) ** 2) ** 0.5
+    size = min(ay1 - ay0, by1 - by0)
+    return size > 0 and gap < 0.30 * size
+
+
 def score_landmarks(landmarks, core_indices) -> tuple[float, int]:
     core = [landmarks[index] for index in core_indices]
     if not core:
@@ -254,7 +288,13 @@ class PoseDetector:
             if visible >= minimum:
                 persons.append(Person(points, score, visible, origin))
         persons.sort(key=lambda person: person.score, reverse=True)
-        return persons[: self._num_poses]
+        # one body, one entry: the best-scoring detection of the same body wins
+        unique: list[Person] = []
+        for person in persons:
+            if any(same_body(person, kept) for kept in unique):
+                continue
+            unique.append(person)
+        return unique[: self._num_poses]
 
 
 def map_crop_point(x: float, y: float, crop_box, frame_size) -> tuple[float, float]:

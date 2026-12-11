@@ -97,6 +97,12 @@ class PresenceTracker:
                 if gap < best_distance:
                     best_index, best_distance = index, gap
             if best_index is None:
+                # a body already matched this frame cannot be a second person:
+                # that would draw the same body twice and count it twice
+                if any(track.person_id in [kept.person_id for kept in matched]
+                       and distance(centre, track.hip_centre()) < self.match_distance
+                       for track in matched):
+                    continue
                 track = Tracked(self._next_id, person.landmarks, person.score,
                                 person.visible_core)
                 self._next_id += 1

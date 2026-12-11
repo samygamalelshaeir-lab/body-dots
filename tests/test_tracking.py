@@ -88,3 +88,15 @@ def test_a_body_seen_again_stops_being_held():
     state = tracker.update([person()], 3)
     assert state.held_count == 0 and state.count == 1
     assert state.persons[0].missing == 0
+
+
+def test_the_same_body_arriving_twice_is_counted_once():
+    from tests.fakes import person
+
+    settings = dict(SETTINGS)
+    tracker = PresenceTracker(settings)
+    one = person(centre=(0.5, 0.5))
+    duplicate = person(centre=(0.502, 0.501))
+    state = tracker.update([one, duplicate], 1)
+    assert state.count == 1, f"counted {state.count} people"
+    assert len(state.persons) == 1

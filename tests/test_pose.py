@@ -192,3 +192,18 @@ def test_a_body_with_too_few_visible_points_is_not_a_person():
     detector = make_detector(video=StubLandmarker([_result([hidden])]))
     persons = detector.detect(np.zeros((480, 640, 3), np.uint8), 1)
     assert persons == [], "one faint joint is not a person"
+
+
+def test_one_body_reported_twice_is_counted_once():
+    # MediaPipe sometimes reports the same person twice in one frame
+    twice = StubLandmarker([_result([body(centre=(0.5, 0.5)), body(centre=(0.505, 0.503))])])
+    detector = make_detector(video=twice)
+    persons = detector.detect(np.zeros((480, 640, 3), np.uint8), 1)
+    assert len(persons) == 1, f"one body must not become {len(persons)} people"
+
+
+def test_two_people_standing_next_to_each_other_stay_two():
+    together = StubLandmarker([_result([body(centre=(0.35, 0.5)), body(centre=(0.65, 0.5))])])
+    detector = make_detector(video=together)
+    persons = detector.detect(np.zeros((480, 640, 3), np.uint8), 1)
+    assert len(persons) == 2

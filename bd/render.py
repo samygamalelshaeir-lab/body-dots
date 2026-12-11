@@ -240,7 +240,7 @@ class Renderer:
         # top right: fps and the camera size
         if self.settings.get("show_fps", True):
             self._latin(frame, f"{fps:4.1f} fps", (width - 16, 16), 0.52, DIM, 1, "rt")
-        if resolution:
+        if resolution and self.settings.get("show_debug", True):
             self._latin(frame, f"{resolution[0]}x{resolution[1]}", (width - 16, 40), 0.45,
                         shade(DIM, 0.8), 1, "rt")
 
@@ -265,6 +265,6 @@ class Renderer:
         self.text.draw(frame, LABEL_HINT, (28, height - 30), DIM, anchor="lc",
                        size=self.small_size)
 
-        if source:
+        if source and self.settings.get("show_debug", True):
             self._latin(frame, source, (width - 16, height - 16), 0.42,
                         shade(DIM, 0.75), 1, "rb")
