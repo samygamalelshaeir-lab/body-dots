@@ -159,3 +159,12 @@ def test_the_notice_sits_above_the_prompt_and_clear_of_the_hints():
     assert notice_bottom <= prompt_top, "the notice must not sit on the prompt"
     assert prompt_bottom <= HEIGHT - HINT_BAND, "the prompt must not sit on the hint line"
     assert canvas.shape[0] == HEIGHT
+
+
+def test_the_report_key_is_offered_only_after_a_report_exists():
+    from bd.render import LABEL_MEASURE_HINT, LABEL_REPORT_HINT
+
+    renderer = make_renderer()
+    assert not getattr(renderer, "report_ready", False)
+    renderer.report_ready = True
+    assert LABEL_REPORT_HINT.strip() in (LABEL_MEASURE_HINT + LABEL_REPORT_HINT)

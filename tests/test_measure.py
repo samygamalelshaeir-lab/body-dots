@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT))
 from bd import config  # noqa: E402
 from bd.measure import (SOURCES, angle_at, bmi, bmi_category, calibrate, can_measure,  # noqa: E402
                         height_cm_from, measure, tilt_from_horizontal)
-from tests.fakes import person  # noqa: E402
+from tests.fakes import person, side_person  # noqa: E402
 
 SETTINGS = dict(config.DEFAULTS)
 FRAME = (1280, 720)
@@ -216,3 +216,16 @@ def test_the_side_reading_carries_its_published_cut_off_and_says_what_to_do():
     missing = measure_side(person(), FRAME)
     assert missing.get("cva").value is None
     assert "بجنبك" in missing.notes[0] or "لف جسمك" in missing.notes[0]
+
+
+def test_a_side_reading_is_merged_into_a_front_report_only_once():
+    from bd.measure import merge_side, measure_side
+
+    front = measure(person(), FRAME, profile={"weight_kg": 70.0, "cm_per_px": 0.4})
+    side = measure_side(side_person(), FRAME)
+    keys_before = [metric.key for metric in front.metrics]
+    merge_side(front, side.metrics)
+    merge_side(front, side.metrics)
+    keys_after = [metric.key for metric in front.metrics]
+    assert keys_after.count("cva") == 1, f"the side reading must appear once: {keys_after}"
+    assert keys_after[:len(keys_before)] == keys_before, "the front rows must keep their order"

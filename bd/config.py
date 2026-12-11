@@ -56,6 +56,11 @@ DEFAULTS: dict = {
     "far_scan": True,
     "far_scan_boxes": [[0.33, 0.2, 0.67, 1.0], [0.0, 0.2, 0.5, 1.0], [0.5, 0.2, 1.0, 1.0]],
 
+    # --- measurements -----------------------------------------------------
+    # How long the side-view countdown runs before the reading is taken. Three
+    # seconds is enough to turn sideways; the tests set it to 0.
+    "side_countdown_seconds": 3.0,
+
     # --- speed on a weak machine -----------------------------------------
     # How many widening scans may run in one frame when nobody was found.
     # 0 means all of them: finding the person matters more than the frame that

@@ -42,6 +42,7 @@ LABEL_PERSON = "شخص {number}"
 LABEL_CAMERA_BLOCKED = "الكاميرا متغطية — افتح غطا اللابتوب"
 LABEL_CAMERA_BLOCKED_HINT = "الكاميرا مش شايفة حاجة، فمفيش حاجة تتشاف"
 LABEL_MEASURE_HINT = "m قياس   •   s من الجنب   •   c الطول   •   w الوزن"
+LABEL_REPORT_HINT = "   •   o التقرير"
 
 
 def shade(color: tuple[int, int, int], factor: float) -> tuple[int, int, int]:
@@ -375,7 +376,7 @@ class Renderer:
                                    anchor="cb", size=self.small_size)
 
         # bottom hint
-        measure_hint = LABEL_MEASURE_HINT
+        measure_hint = LABEL_MEASURE_HINT + (LABEL_REPORT_HINT if getattr(self, "report_ready", False) else "")
         self.text.draw(frame, measure_hint, (width - 16, height - 30), DIM, anchor="rc",
                        size=self.small_size)
         hint_width, _ = self.text.measure(LABEL_HINT, self.small_size)

@@ -143,6 +143,23 @@ def visible(person, index: int) -> bool:
     return person.landmarks[index][2] >= VISIBLE_ENOUGH
 
 
+def merge_side(result, side_metrics) -> "Measurement":
+    """Add a side-view reading to a front-view result, never twice.
+
+    A side reading is a separate capture, so it is kept out of the front
+    measurement until the report is built, and then it goes in once even if the
+    user presses m twice.
+    """
+    if not side_metrics:
+        return result
+    have = {metric.key for metric in result.metrics}
+    for metric in side_metrics:
+        if metric.key not in have:
+            result.metrics.append(metric)
+            have.add(metric.key)
+    return result
+
+
 def can_measure(person) -> tuple[bool, str]:
     """A full standing body, or a plain reason why not."""
     needed = {

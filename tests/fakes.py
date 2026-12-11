@@ -87,6 +87,20 @@ def body(centre=(0.5, 0.5), height=0.6, visibility=0.9, missing=()):
     return [tuple(point) for point in points]
 
 
+def side_person(centre=(0.5, 0.5), height=0.6, visibility=0.9) -> Person:
+    """The same body turned 90 degrees: narrow shoulders, head ahead of them."""
+    points = body(centre, height, visibility)
+    cx, cy = centre
+    top = cy - height / 2
+    # turned sideways the two shoulders sit almost on top of each other
+    points[11] = (cx - 0.012, top + height * 0.20, visibility)
+    points[12] = (cx + 0.012, top + height * 0.20, visibility)
+    # and the ear is in front of the shoulder, which is the angle being read
+    points[7] = (cx + 0.02, top + height * 0.07, visibility)
+    points[8] = (cx + 0.021, top + height * 0.08, visibility)
+    return Person(points, 0.9, 8)
+
+
 def person(centre=(0.5, 0.5), height=0.6, visibility=0.9, missing=(), score=0.9,
            visible_core=8) -> Person:
     return Person(body(centre, height, visibility, missing), score, visible_core)

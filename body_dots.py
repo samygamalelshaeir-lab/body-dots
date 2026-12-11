@@ -354,11 +354,22 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
         except OSError as exc:
             tell(f"مقدرتش أحفظ الإعدادات: {exc}", 8)
 
+    # a report from an earlier run can still be opened with o
+    try:
+        from bd import report as _report
+        folder = Path(settings.get("report_dir") or app_dir())
+        earlier = sorted(folder.glob("body_dots_report_*.pdf"))
+        if earlier:
+            report_path = earlier[-1]
+            renderer.report_ready = True
+    except OSError:
+        pass
+
     if not profile.get("height_cm"):
         tell(i18n.msg("ar", "first_run"), 14)
 
     def do_measure(frame, width: int, height: int) -> None:
-        nonlocal measurement, report_path
+        nonlocal measurement, report_path, side_metrics
         if not persons_now:
             tell("مفيش حد في الكادر. قف قدام الكاميرا وخلي جسمك كله باين.", 6)
             return
@@ -382,6 +393,8 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
                 log_line(traceback.format_exc())
                 mask = None
         result = measure_module.measure(person_for_measure, (width, height), profile, mask=mask)
+        # a side reading taken before this press belongs in this report
+        measure_module.merge_side(result, side_metrics)
         folder = settings.get("report_dir") or app_dir()
         path = report_module.report_name(folder)
         try:
@@ -390,18 +403,21 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
             tell(f"مقدرتش أكتب التقرير: {exc}", 8)
             log_line(traceback.format_exc())
             return
-        if side_metrics:
-            result.metrics.extend(side_metrics)
         measurement = result
         report_path = path
+        renderer.report_ready = True
         tell(f"التقرير اتحفظ: {path.name} — دوس o تفتحه", 9)
 
     def do_side(frame, width: int, height: int) -> None:
         """The side-view reading: head-forward posture, one number."""
-        nonlocal measurement, side_countdown
+        nonlocal measurement, side_countdown, side_metrics
         if not persons_now:
             tell("مفيش حد في الكادر. قف بجنبك للكاميرا وجرب تاني.", 6)
             return
+        # a side shot is often framed to the chest, so the full-body check the
+        # front measurement needs would refuse a perfectly good side reading.
+        # What the reading needs is the ear and the shoulder, and the angle
+        # comes back empty when either is missing.
         person_for_measure = persons_now[0]
         if hasattr(detector, "measure_frame"):
             try:
@@ -552,7 +568,7 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
         elif key == ord("m"):
             do_measure(frame, width, height)
         elif key == ord("s"):
-            side_countdown = time.time() + 3.0
+            side_countdown = time.time() + float(settings.get("side_countdown_seconds", 3.0))
             tell("قف بجنبك للكاميرا، جسمك ناحية الشمال، واستنى 3 ثواني.", 4)
         elif key == ord("o"):
             if report_path and report_path.exists():

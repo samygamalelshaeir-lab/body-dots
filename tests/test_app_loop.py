@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import body_dots  # noqa: E402
-from tests.fakes import run_app, person  # noqa: E402
+from tests.fakes import run_app, person, side_person  # noqa: E402
 
 ESC = 27
 
@@ -164,3 +164,31 @@ def test_pressing_m_with_nobody_in_frame_writes_nothing_and_keeps_running():
                                 "--profile", str(Path(folder) / "p.json")])
         assert run.exit_code == 0
         assert list(Path(folder).glob("*.pdf")) == []
+
+
+def test_a_side_reading_taken_before_m_lands_in_the_report():
+    from bd import report as report_module
+
+    seen: list[list[str]] = []
+    original = report_module.build_report
+
+    def capture(measurement, out_path, profile=None):
+        seen.append([metric.key for metric in measurement.metrics])
+        return original(measurement, out_path, profile)
+
+    report_module.build_report = capture
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            settings_file = Path(folder) / "cfg.json"
+            settings_file.write_text(
+                json.dumps({"report_dir": folder, "side_countdown_seconds": 0}), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                run = run_app([[side_person()]] * 8, frames=8, keys=[ord("s"), ord("m")],
+                              argv=["--config", str(settings_file),
+                                    "--profile", str(Path(folder) / "p.json")])
+            assert run.exit_code == 0
+            assert list(Path(folder).glob("*.pdf")), "pressing m must still write a report"
+    finally:
+        report_module.build_report = original
+    assert seen, "pressing m must build a report"
+    assert "cva" in seen[-1], f"the side reading never reached the report: {seen[-1]}"

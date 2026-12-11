@@ -56,6 +56,22 @@ def main() -> int:
     screens["typing_height"] = run(settings, photo, {1: ord("c"), 2: ord("1"), 3: ord("7")}, 4)
     screens["typing_weight"] = run(settings, photo, {1: ord("w"), 2: ord("8")}, 3)
     screens["side_countdown"] = run(settings, photo, {1: ord("s")}, 2)
+    reported = dict(settings)
+    reported["report_dir"] = "/tmp/shot_reports"
+    # calibrate for real, then measure, so the panel shows honest numbers
+    screens["after_report"] = run(reported, photo,
+                                  {1: ord("c"), 2: ord("1"), 3: ord("7"), 4: ord("8"),
+                                   5: 13, 6: ord("w"), 7: ord("7"), 8: ord("4"), 9: 13,
+                                   10: ord("m")}, 12)
+    quick = dict(settings)
+    quick["side_countdown_seconds"] = 0
+    screens["side_refused"] = run(quick, photo, {1: ord("s")}, 3,
+                                  profile={"height_cm": 178.0, "cm_per_px": 0.35})
+    screens["report_missing"] = run(settings, photo, {1: ord("o")}, 2)
+    # a real photo of someone turned sideways gives a real head-forward reading
+    sideways = frame_from_photo(load_photo("/downloads/photos/walk_street.jpg"), WIDTH, HEIGHT)
+    screens["side_result"] = run(quick, sideways, {1: ord("s")}, 4,
+                                 profile={"height_cm": 178.0, "cm_per_px": 0.35})
     blocked = dict(settings)
     blocked["camera_blocked_frames"] = 3
     screens["camera_blocked"] = run(blocked, black, {}, 6)
@@ -67,6 +83,8 @@ def main() -> int:
         small = cv2.resize(canvas, (640, 360), interpolation=cv2.INTER_AREA)
         cv2.putText(small, name, (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (80, 200, 255), 2)
         tiles.append(small)
+    if len(tiles) % 2:                      # keep the last row the same width
+        tiles.append(np.zeros_like(tiles[0]))
     rows = [np.hstack(tiles[i:i + 2]) for i in range(0, len(tiles), 2)]
     sheet = np.vstack(rows)
     out = Path("/downloads/vid/screens.png")
