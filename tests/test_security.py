@@ -290,3 +290,97 @@ def test_a_busy_port_says_so_instead_of_moving_somewhere_quietly():
         mode.stop()
     finally:
         blocker.close()
+
+
+# --------------------------------------------------------------- the chat id
+class _StubBot(http.server.BaseHTTPRequestHandler):
+    """A stand-in for Telegram: one inbox, and a sendPhoto that records."""
+    updates: list = []
+    sent: list = []
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):  # noqa: N802
+        body = json.dumps({"ok": True, "result": _StubBot.updates}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):  # noqa: N802
+        length = int(self.headers.get("Content-Length", 0))
+        _StubBot.sent.append(self.rfile.read(length))
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+
+def _bot():
+    _StubBot.updates = []
+    _StubBot.sent = []
+    server = http.server.HTTPServer(("127.0.0.1", 0), _StubBot)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    return server, base
+
+
+def _alert_for(base: str, chat_id: str = ""):
+    return TelegramAlert("123456:TEST-TOKEN", chat_id, log=lambda text: None,
+                         api=base + "/bot{token}/sendPhoto",
+                         api_updates=base + "/bot{token}/getUpdates")
+
+
+def test_the_chat_id_is_learned_from_a_message_to_the_bot():
+    server, base = _bot()
+    try:
+        _StubBot.updates = [
+            {"message": {"chat": {"id": 111}, "text": "old"}},
+            {"message": {"chat": {"id": 5755200659}, "text": "hi bot"}},
+        ]
+        alert = _alert_for(base)                 # nothing configured
+        assert alert.resolve_chat_id() == "5755200659", "did not take the newest chat"
+        assert alert.learned and alert.chat_id == "5755200659"
+        assert alert.send(b"\xff\xd8photo", "caption"), "the send after learning failed"
+        assert len(_StubBot.sent) == 1
+        assert b"5755200659" in _StubBot.sent[0], "the learned id was not used"
+    finally:
+        server.shutdown()
+
+
+def test_a_configured_id_that_disagrees_loses_to_the_one_that_works():
+    server, base = _bot()
+    try:
+        _StubBot.updates = [{"message": {"chat": {"id": 5755200659}}}]
+        alert = _alert_for(base, chat_id="999")
+        assert alert.resolve_chat_id() == "5755200659"
+        assert alert.corrected_from == "999", "the correction was not recorded"
+        assert alert.send(b"\xff\xd8photo", "caption")
+        assert b"5755200659" in _StubBot.sent[0]
+    finally:
+        server.shutdown()
+
+
+def test_the_panel_says_what_the_telegram_alert_is_waiting_for():
+    server, base = _bot()
+    try:
+        mode, _ = _mode(port=0)
+        mode.alert = _alert_for(base)
+        mode.alert.token = ""                     # nothing configured at all
+        mode.refresh_telegram(force=True)
+        assert mode.telegram_level == "off" and "مش متظبط" in mode.telegram_line
+
+        mode.alert = _alert_for(base)             # a token, but no message yet
+        _StubBot.updates = []
+        mode.refresh_telegram(force=True)
+        assert mode.telegram_level == "waiting", mode.telegram_line
+        assert "محتاج رسالة للبوت" in mode.telegram_line
+
+        _StubBot.updates = [{"message": {"chat": {"id": 5755200659}}}]
+        mode.refresh_telegram(force=True)
+        assert mode.telegram_level == "ok", mode.telegram_line
+        assert "متوصل" in mode.telegram_line and "5755200659" in mode.telegram_line
+    finally:
+        server.shutdown()

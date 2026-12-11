@@ -301,11 +301,26 @@ class Renderer:
         ]
         if sensor_line:
             lines.append(sensor_line)
+        telegram_line = ""
+        if hasattr(mode, "telegram_line"):
+            if getattr(mode.alert, "token", "") and hasattr(mode, "kick_telegram"):
+                mode.kick_telegram()        # in the background: never block a frame
+            telegram_line = mode.telegram_line
+        if telegram_line:
+            lines.append(telegram_line)
         colours = [(232, 236, 240)] * len(lines)
         if not mode.camera_ok:
             colours[3] = (120, 130, 245)
         if sensor_line and not sensor_ok:
             colours[4] = (120, 130, 245)
+        if telegram_line:
+            level = getattr(mode, "telegram_level", "off")
+            if level == "ok":
+                colours[len(lines) - 1] = (126, 224, 129)
+            elif level == "waiting":
+                colours[len(lines) - 1] = (120, 130, 245)
+            else:
+                colours[len(lines) - 1] = (150, 156, 164)
 
         box_w = 372
         top = 46

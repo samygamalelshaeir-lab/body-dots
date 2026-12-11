@@ -137,14 +137,19 @@ class TelegramAlert:
     """
 
     API = "https://api.telegram.org/bot{token}/sendPhoto"
+    API_UPDATES = "https://api.telegram.org/bot{token}/getUpdates"
 
     def __init__(self, token: str = "", chat_id: str = "", log=None,
-                 timeout: float = 10.0, api: str | None = None):
+                 timeout: float = 10.0, api: str | None = None,
+                 api_updates: str | None = None):
         self.token = str(token or os.environ.get("BODYDOTS_TELEGRAM_TOKEN", "")).strip()
         self.chat_id = str(chat_id or os.environ.get("BODYDOTS_TELEGRAM_CHAT", "")).strip()
         self.log = log or (lambda text: None)
         self.timeout = timeout
         self.api = api or self.API
+        self.api_updates = api_updates or self.API_UPDATES
+        self.learned = False
+        self.corrected_from = ""
 
     @property
     def ready(self) -> bool:
@@ -154,12 +159,67 @@ class TelegramAlert:
         text = str(text)
         return text.replace(self.token, "***") if self.token else text
 
+    def resolve_chat_id(self) -> str:
+        """Learn the chat id from the bot's own inbox.
+
+        A person who cannot find their chat id only has to send the bot one
+        message: getUpdates then carries it, newest last. A configured id that
+        disagrees with what the bot actually received loses, because the one
+        that works is the one worth keeping.
+        """
+        token = (self.token or "").strip()
+        if not token:
+            return ""
+        url = self.api_updates.format(token=token) + "?limit=20&timeout=0"
+        try:
+            with urllib.request.urlopen(url, timeout=min(self.timeout, 8)) as response:
+                data = json.loads(response.read().decode("utf-8", "replace"))
+        except Exception as error:                      # network, DNS, timeout, JSON
+            self.log(f"telegram: could not read the bot inbox "
+                     f"({self.scrub(type(error).__name__)})")
+            return ""
+        if not isinstance(data, dict) or not data.get("ok"):
+            return ""
+        found = ""
+        for update in data.get("result") or []:
+            if not isinstance(update, dict):
+                continue
+            message = (update.get("message") or update.get("edited_message")
+                       or update.get("channel_post") or {})
+            chat = message.get("chat") if isinstance(message, dict) else None
+            if isinstance(chat, dict) and chat.get("id") is not None:
+                found = str(chat["id"])             # the last one wins: newest
+        if not found:
+            return ""
+        if self.chat_id and self.chat_id != found:
+            self.corrected_from = self.chat_id
+            self.log(f"telegram: chat id corrected to {found}")
+        self.chat_id = found
+        self.learned = True
+        return found
+
     def send(self, photo: bytes, caption: str) -> bool:
-        if not self.ready or not photo:
+        if not self.token or not photo:
             return False
+        if not self.chat_id:
+            self.resolve_chat_id()
+        if not self.chat_id:
+            self.log("telegram: no chat id yet, nothing to send to")
+            return False
+        if self._post(photo, caption, self.chat_id):
+            return True
+        if not self.learned:
+            # a configured id that does not work is worth learning again once
+            before = self.chat_id
+            found = self.resolve_chat_id()
+            if found and found != before:
+                return self._post(photo, caption, found)
+        return False
+
+    def _post(self, photo: bytes, caption: str, chat_id: str) -> bool:
         boundary = "----bodydots" + str(int(time.time() * 1000))
         parts = []
-        for name, value in (("chat_id", self.chat_id), ("caption", caption)):
+        for name, value in (("chat_id", chat_id), ("caption", caption)):
             parts.append(
                 f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n"
                 f"{value}\r\n".encode("utf-8"))
@@ -225,6 +285,10 @@ class SecurityMode:
         self.alerts_sent = 0
         self.alerts_failed = 0
         self.server_error = ""
+        self.telegram_line = ""
+        self.telegram_level = "off"     # off / waiting / ok
+        self._telegram_checked = 0.0
+        self._telegram_busy = False
         self.sensor = {"last_seen": None, "present": False, "state": "",
                        "distance_cm": None, "wifi": None, "uptime_s": None,
                        "reports": 0}
@@ -279,6 +343,7 @@ class SecurityMode:
         self.active = True
         self.sweep()
         self.start_server()
+        self.kick_telegram()        # find the chat id now, not when someone walks in
         self.log("security: watching")
 
     def stop(self) -> None:
@@ -389,6 +454,51 @@ class SecurityMode:
             except OSError as error:
                 self.log(f"telegram: snapshot unreadable ({type(error).__name__})")
 
+    # ---------------------------------------------------------------- telegram
+    def refresh_telegram(self, force: bool = False) -> str:
+        """Work out whether the phone alert can reach him, and say what is missing."""
+        if not self.alert.token:
+            self.telegram_line = "تيليجرام: مش متظبط"
+            self.telegram_level = "off"
+            self._telegram_checked = time.time()
+            return self.telegram_line
+        if self._telegram_busy:
+            return self.telegram_line
+        if not force and time.time() - self._telegram_checked < 300:
+            return self.telegram_line
+        self._telegram_busy = True
+        try:
+            found = self.alert.resolve_chat_id()
+        finally:
+            self._telegram_busy = False
+            self._telegram_checked = time.time()
+        if found:
+            line = f"تيليجرام: متوصل · {found}"
+            if self.alert.corrected_from:
+                line += f" · بدل {self.alert.corrected_from}"
+            self.telegram_line = line
+            self.telegram_level = "ok"
+        else:
+            self.telegram_line = "تيليجرام: محتاج رسالة للبوت"
+            self.telegram_level = "waiting"
+        return self.telegram_line
+
+    def kick_telegram(self) -> None:
+        """Ask the bot for the chat id in the background, never on the render loop."""
+        if self._telegram_busy or not self.alert.token:
+            return
+        if time.time() - self._telegram_checked < 300:
+            return
+        self._telegram_checked = time.time()
+
+        def work():
+            try:
+                self.refresh_telegram(force=True)
+            except Exception as error:
+                self.log(f"telegram: check failed ({type(error).__name__})")
+
+        threading.Thread(target=work, daemon=True).start()
+
     # ------------------------------------------------------------------ sensor
     def on_sensor(self, payload) -> bool:
         """Take one report from the presence sensor.
@@ -452,6 +562,8 @@ class SecurityMode:
         now = time.time() if now is None else now
         if not self.active:
             return
+        if self.alert.token and time.time() - self._telegram_checked > 300:
+            self.kick_telegram()
         ok, data = cv2.imencode(".jpg", cv2.cvtColor(frame, cv2.COLOR_RGB2BGR),
                                 [cv2.IMWRITE_JPEG_QUALITY,
                                  int(self.settings["snapshot_quality"])])
