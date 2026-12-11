@@ -310,11 +310,15 @@ class Renderer:
         box_w = 372
         top = 46
         line_h = self.small_size + 8
-        # the text first, then the thumbnails, then the QR: three bands, so a
-        # line of text can never be drawn over a picture or over the code
+        server_ok = bool(getattr(mode, "server_ok", True))
+        sensor_on = bool(getattr(mode, "sensor_enabled", False))
+        # three bands: the text, the thumbnails, then either the QR or the
+        # reason there is no QR, so nothing is ever drawn over anything else
         thumbs_top = top + (len(lines) - 1) * line_h + self.small_size + 12
         qr_top = thumbs_top + 42 + 14
-        box_h = qr_top + 92 + 14
+        qr_h = 92 if server_ok else 0
+        hint_h = 0 if not server_ok else (52 if sensor_on else 30)
+        box_h = qr_top + max(qr_h, hint_h) + 14
         x = width - box_w - 16
         y = 16
         self._panel(frame, x, y, box_w, box_h, color=(18, 20, 24), alpha=0.84)
@@ -327,8 +331,15 @@ class Renderer:
         thumbs = [event.snapshot for event in mode.events if event.snapshot is not None][:3]
         for index, path in enumerate(thumbs):
             self._thumb(frame, path, x + 14 + index * 62, y + thumbs_top, 56, 42)
-        # the phone address, in Latin, and a QR of it, side by side so neither
-        # sits on top of the other
+        if not server_ok:
+            # the page and the sensor share one port; if it is taken, say so in
+            # plain words instead of showing an address that answers nothing
+            busy = (f"الصفحة مش شغالة: البورت {int(mode.settings['port'])} مشغول،",
+                    "اقفل البرنامج اللي واخده وشغّل تاني")
+            for index, line in enumerate(busy):
+                self.text.draw(frame, line, (x + box_w - 14, y + qr_top + 10 + index * line_h),
+                               color=(120, 130, 245), anchor="rt", size=self.small_size)
+            return
         url = mode.url()
         qr = _qr_image(url, size=92)
         qr_left = x + 14
@@ -340,9 +351,14 @@ class Renderer:
             text_x = qr_left
         self._latin(frame, url.replace("http://", ""), (text_x, y + qr_top + 26), 0.44,
                     color=(150, 182, 255))
-        self.text.draw(frame, "امسح الكود من تليفونك،", (x + box_w - 14, y + qr_top + 54),
+        if sensor_on:
+            # the exact address the firmware must post to, taken from the open
+            # socket, so it can be copied rather than guessed
+            self._latin(frame, mode.sensor_url().replace("http://", ""),
+                        (text_x, y + qr_top + 46), 0.42, color=(126, 224, 129))
+        self.text.draw(frame, "امسح الكود من تليفونك،", (x + box_w - 14, y + qr_top + 54 + (20 if sensor_on else 0)),
                        color=(160, 168, 176), anchor="rt", size=self.small_size)
-        self.text.draw(frame, "على نفس الواي فاي", (x + box_w - 14, y + qr_top + 54 + self.small_size + 6),
+        self.text.draw(frame, "على نفس الواي فاي", (x + box_w - 14, y + qr_top + 54 + (20 if sensor_on else 0) + self.small_size + 6),
                        color=(160, 168, 176), anchor="rt", size=self.small_size)
 
     def message_frame(self, text: str, width: int = 960, height: int = 420,

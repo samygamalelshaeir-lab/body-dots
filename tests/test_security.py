@@ -259,3 +259,34 @@ def test_only_the_local_network_can_reach_the_sensor_door():
     assert not is_local_address("8.8.8.8")
     assert not is_local_address("41.33.10.5")
     assert not is_local_address("not an address")
+
+
+def test_the_address_shown_is_the_port_actually_listening():
+    mode, _ = _mode(port=0, sensor_enabled=True)
+    mode.start_server()
+    port = mode._server.server_address[1]
+    assert mode.listening_port() == port, "the app reports a port it is not on"
+    assert f":{port}/" in mode.url(), mode.url()
+    assert mode.sensor_url().endswith(f":{port}/sensor"), mode.sensor_url()
+    mode.stop()
+
+
+def test_a_busy_port_says_so_instead_of_moving_somewhere_quietly():
+    import socket
+    blocker = socket.socket()
+    blocker.bind(("0.0.0.0", 0))
+    blocker.listen(1)
+    taken = blocker.getsockname()[1]
+    try:
+        mode, _ = _mode(port=taken, sensor_enabled=True)
+        mode.start_server()
+        assert not mode.server_ok, "the app claimed to be listening on a busy port"
+        assert mode.server_error, "the reason the page did not start was lost"
+        assert mode.listening_port() == taken, "the app invented a different port"
+        line, healthy = mode.sensor_status()
+        assert not healthy and "مفيش استقبال" in line, line
+        page = mode.page()
+        assert f"البورت {taken} مشغول" in page, "the page does not say the port is busy"
+        mode.stop()
+    finally:
+        blocker.close()

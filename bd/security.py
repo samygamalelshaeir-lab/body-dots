@@ -224,6 +224,7 @@ class SecurityMode:
         self._alert_second = False
         self.alerts_sent = 0
         self.alerts_failed = 0
+        self.server_error = ""
         self.sensor = {"last_seen": None, "present": False, "state": "",
                        "distance_cm": None, "wifi": None, "uptime_s": None,
                        "reports": 0}
@@ -433,6 +434,8 @@ class SecurityMode:
         """(the line for the panel, whether the sensor is healthy)."""
         if not self.settings.get("sensor_enabled"):
             return "", True
+        if not self.server_ok:
+            return "الحساس: مفيش استقبال · الصفحة مش شغالة", False
         last = self.sensor.get("last_seen")
         if not last:
             return "الحساس: مستني أول إشارة", False
@@ -515,8 +518,36 @@ class SecurityMode:
             self.log("security: camera back" if ok else "security: camera lost")
 
     # ------------------------------------------------------------------ phone
+    @property
+    def server_ok(self) -> bool:
+        """Whether the phone page and the sensor door are actually listening."""
+        return self._server is not None
+
+    def listening_port(self) -> int:
+        """The port really in use, never a guess.
+
+        The page and the sensor share one port, so the panel, the QR and the
+        sensor line all read it from the open socket rather than the settings
+        file. A firmware pointing at a port the app is not on would fail
+        silently, which is the worst way for this to break.
+        """
+        if self._server is not None:
+            try:
+                return int(self._server.server_address[1])
+            except (IndexError, TypeError, ValueError):
+                pass
+        return int(self.settings["port"])
+
     def url(self) -> str:
-        return f"http://{lan_ip()}:{int(self.settings['port'])}/"
+        return f"http://{lan_ip()}:{self.listening_port()}/"
+
+    @property
+    def sensor_enabled(self) -> bool:
+        return bool(self.settings.get("sensor_enabled"))
+
+    def sensor_url(self) -> str:
+        path = str(self.settings.get("sensor_path") or "/sensor")
+        return f"{self.url().rstrip('/')}{path}"
 
     def page(self) -> str:
         rows = []
@@ -531,6 +562,8 @@ class SecurityMode:
         last = (datetime.fromtimestamp(self.last_event_at).strftime("%H:%M:%S")
                 if self.last_event_at else "لسه مفيش")
         state = "الكاميرا شغالة" if self.camera_ok else "الكاميرا مش شغالة"
+        if not self.server_ok:
+            state += f" · الصفحة مش شغالة: البورت {self.settings['port']} مشغول"
         sensor_line, sensor_ok = self.sensor_status()
         return f"""<!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
@@ -630,7 +663,10 @@ a{{color:#6cb6ff;font-size:13px;text-decoration:none}}
         try:
             self._server = ThreadingHTTPServer(("0.0.0.0", int(self.settings["port"])), Handler)
         except OSError as error:
-            self.log(f"security: page not started ({error})")
+            # No fallback port on purpose: a firmware or a phone pointing at a
+            # port the app quietly moved off is a failure nobody can see.
+            self.server_error = str(error)
+            self.log(f"security: page not started, port {self.settings['port']} busy ({error})")
             self._server = None
             return
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
