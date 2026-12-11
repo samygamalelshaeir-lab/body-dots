@@ -345,6 +345,7 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
     blocked = False
     state = None
     persons_now: list = []
+    last_frame_at = 0.0
     input_mode = ""
     typed = ""
     notice_text = ""
@@ -489,6 +490,31 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
     while running:
         ok, frame = capture.read()
         if not ok:
+            if security is not None and security.active:
+                # In security mode a camera that drops is not the end: say so,
+                # try to get it back, and keep the window (and the page) alive.
+                security.note_camera(False)
+                say("security: camera lost, trying to reopen")
+                recovered = None
+                for _ in range(5):
+                    time.sleep(1.0)
+                    candidate, _index = open_camera(cv2, settings)
+                    if candidate is not None:
+                        recovered = candidate
+                        break
+                if recovered is None:
+                    say("security: camera did not come back")
+                    show_message(cv2, "الكاميرا فصلت ومقدرتش أرجعها. اقفل البرنامج وشغّله تاني.",
+                                 settings, 4000)
+                    break
+                try:
+                    capture.release()
+                except Exception:
+                    pass
+                capture = recovered
+                security.note_camera(True)
+                say("security: camera back")
+                continue
             say(i18n.bilingual("camera_busy"))
             show_message(cv2, i18n.msg("ar", "camera_busy"), settings, 3000)
             break
@@ -534,6 +560,10 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
 
         now = time.time()
         if security is not None and security.active:
+            if last_frame_at and now - last_frame_at > 20.0:
+                gap = int(now - last_frame_at)
+                tell(f"المراقبة اتوقفت {gap} ثانية (الجهاز نام أو الكاميرا فصلت).", 10)
+            last_frame_at = now
             # Security mode watches every frame, not only the frames the pose
             # model ran on, so a clip never drops the seconds in between.
             security.note_camera(not blocked)
@@ -675,13 +705,15 @@ def main(argv=None) -> int:
         say(i18n.bilingual("hotkey_fallback"))
 
     say(i18n.bilingual("started"))
-    if keep_awake(True):
+    kept_awake = keep_awake(True)
+    if kept_awake:
         say(i18n.bilingual("keep_awake"))
     if config_path:
         say(f"settings: {config_path}")
     code = 0
     security = SecurityMode(settings.get("security") or {}, base_dir=app_dir(), log=say)
     renderer.security = security
+    security.sleep_blocked = bool(kept_awake)
     try:
         code = run_camera(settings, detector, renderer, tracker, capture, cv2, stop_event,
                           profile=profile, profile_path=profile_file, security=security)

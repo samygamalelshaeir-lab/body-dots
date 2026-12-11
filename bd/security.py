@@ -82,10 +82,11 @@ class Event:
     source: str = "camera"
     ended: float | None = None
     frames: int = 0
+    last: float | None = None       # the newest frame written, by its own clock
 
     @property
     def duration(self) -> float:
-        return (self.ended or time.time()) - self.started
+        return (self.ended or self.last or time.time()) - self.started
 
     def as_dict(self) -> dict:
         return {
@@ -319,6 +320,7 @@ class SecurityMode:
         if self._current is not None:
             return
         event = self._new_clip(now, source)
+        event.last = now
         self.last_event_at = now
         for stamp, jpeg in self._buffer:
             img = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
@@ -370,6 +372,7 @@ class SecurityMode:
                 self.trigger("camera", frame)
             else:
                 self._write(frame)
+                self._current.last = now
                 if (self._alerted and not self._alert_second
                         and self._current.duration >= float(self.settings["alert_repeat_seconds"])
                         and self._current.snapshot is not None):

@@ -260,6 +260,23 @@ class Renderer:
             self._draw_notice(frame, width, height)
         return frame
 
+    def _thumb(self, frame, path, x: int, y: int, width: int, height: int) -> None:
+        """One small picture from a saved snapshot, cropped to fill the box."""
+        try:
+            img = cv2.imread(str(path))
+        except Exception:
+            img = None
+        if img is None:
+            return
+        h, w = img.shape[:2]
+        scale = max(width / w, height / h)
+        resized = cv2.resize(img, (max(1, int(w * scale)), max(1, int(h * scale))))
+        rh, rw = resized.shape[:2]
+        left = max(0, (rw - width) // 2)
+        top = max(0, (rh - height) // 2)
+        frame[y:y + height, x:x + width] = resized[top:top + height, left:left + width]
+        cv2.rectangle(frame, (x, y), (x + width, y + height), (90, 96, 104), 1)
+
     def security_panel(self, frame, width: int, height: int, mode) -> None:
         """The security mode panel: state, last event, disk, phone address, QR.
 
@@ -278,6 +295,8 @@ class Renderer:
         last = ("لسه مفيش" if not mode.last_event_at else
                 datetime.fromtimestamp(mode.last_event_at).strftime("%H:%M:%S"))
         camera = "الكاميرا شغالة" if mode.camera_ok else "الكاميرا مش شغالة"
+        if getattr(mode, "sleep_blocked", True) is False:
+            camera += " · الجهاز ممكن ينام"
         lines = [
             f"آخر حدث: {last}",
             f"مقاطع محفوظة: {clips} · {mb:.0f} ميجا",
@@ -289,6 +308,10 @@ class Renderer:
             self.text.draw(frame, line, (x + box_w - 14, top + index * (self.small_size + 8)),
                            color=(232, 236, 240) if index != 3 or mode.camera_ok else (120, 130, 245),
                            anchor="rt", size=self.small_size)
+        # thumbnails of the last visits, so the panel shows what was seen
+        thumbs = [event.snapshot for event in mode.events if event.snapshot is not None][:3]
+        for index, path in enumerate(thumbs):
+            self._thumb(frame, path, x + 14 + index * 62, y + 46, 56, 42)
         # the phone address, in Latin, and a QR of it, side by side so neither
         # sits on top of the other
         url = mode.url()
