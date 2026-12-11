@@ -1,0 +1,194 @@
+"""The PDF report, in Arabic.
+
+Every number is printed next to the range it is compared with and the source of
+that range, and the last page says plainly that this is not a medical device and
+not a diagnosis.
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen import canvas
+
+from .assets import asset_path
+from .measure import Measurement, bmi_category as _bmi_category
+from .render import FONT_NAME
+
+PAGE_W, PAGE_H = A4
+MARGIN = 18 * mm
+NOT_MEDICAL = ("التقرير ده مش جهاز طبي ومش تشخيص. الأرقام محسوبة من صورة كاميرا ويب، "
+               "وفيها نسبة خطأ، ومش بديل عن كشف عند دكتور.")
+TITLE = "تقرير قياسات الجسم"
+FONT = "BodyDotsArabic"
+
+
+def _register_font() -> str:
+    if FONT not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(TTFont(FONT, str(asset_path(FONT_NAME))))
+    return FONT
+
+
+def _ltr(text: str) -> str:
+    """Wrap a date, a number or a link so it is not reordered inside Arabic."""
+    return "\u202A" + text + "\u202C"
+
+
+def _shape(text: str) -> str:
+    """Arabic for a PDF: join the letters and order them right to left."""
+    try:
+        import arabic_reshaper
+        from bidi.algorithm import get_display
+
+        return get_display(arabic_reshaper.reshape(text), base_dir="R")
+    except Exception:
+        return text
+
+
+class _Writer:
+    """A very small right-to-left page writer: title, lines, a table, wrapping."""
+
+    def __init__(self, path: Path) -> None:
+        self.pdf = canvas.Canvas(str(path), pagesize=A4)
+        self.font = _register_font()
+        self.y = PAGE_H - MARGIN
+
+    def _wrap(self, text: str, size: float, width: float) -> list[str]:
+        words = text.split()
+        lines, current = [], ""
+        for word in words:
+            trial = f"{current} {word}".strip()
+            if pdfmetrics.stringWidth(_shape(trial), self.font, size) <= width:
+                current = trial
+            else:
+                if current:
+                    lines.append(current)
+                current = word
+        if current:
+            lines.append(current)
+        return lines or [""]
+
+    def line(self, text: str, size: float = 11, gap: float = 6, colour=(0.1, 0.1, 0.12),
+             bold: bool = False) -> None:
+        width = PAGE_W - 2 * MARGIN
+        for part in self._wrap(text, size, width):
+            if self.y < MARGIN + 20 * mm:
+                self.new_page()
+            self.pdf.setFont(self.font, size + (1 if bold else 0))
+            self.pdf.setFillColorRGB(*colour)
+            self.pdf.drawRightString(PAGE_W - MARGIN, self.y, _shape(part))
+            self.y -= (size + gap)
+
+    def space(self, points: float = 8) -> None:
+        self.y -= points
+
+    def rule(self) -> None:
+        self.pdf.setStrokeColorRGB(0.8, 0.8, 0.82)
+        self.pdf.line(MARGIN, self.y, PAGE_W - MARGIN, self.y)
+        self.y -= 6
+
+    def table_row(self, cells: list[str], size: float = 9, bold: bool = False,
+                  colour=(0.1, 0.1, 0.12)) -> None:
+        """One row, right to left: name, value, range, status."""
+        widths = [0.34, 0.20, 0.28, 0.18]
+        total = PAGE_W - 2 * MARGIN
+        if self.y < MARGIN + 20 * mm:
+            self.new_page()
+        x = PAGE_W - MARGIN
+        for cell, share in zip(cells, widths):
+            x -= total * share
+            self.pdf.setFont(self.font, size + (1 if bold else 0))
+            self.pdf.setFillColorRGB(*colour)
+            text = _shape(cell or "-")
+            self.pdf.drawString(x + 2, self.y, text)
+        self.y -= size + 5
+
+    def new_page(self) -> None:
+        self.pdf.showPage()
+        self.y = PAGE_H - MARGIN
+
+    def finish(self) -> None:
+        self.pdf.showPage()
+        self.pdf.save()
+
+
+def build_report(measurement: Measurement, out_path: str | Path,
+                 profile: dict | None = None) -> Path:
+    """Write the report and return where it landed."""
+    profile = profile or {}
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    writer = _Writer(out)
+
+    writer.line(TITLE, size=20, gap=10, bold=True)
+    stamp = time.strftime("%Y-%m-%d  %H:%M")
+    writer.line("التاريخ والوقت: " + _ltr(stamp), size=10, colour=(0.35, 0.35, 0.4))
+    writer.rule()
+    writer.space(4)
+
+    if not measurement.calibrated:
+        writer.line("الطول مش متعاير، فالأرقام اللي بالسنتمتر والسنتيمتر مش موجودة. "
+                    "من الشاشة: اضغط c واكتب طولك مرة واحدة.", size=10,
+                    colour=(0.6, 0.25, 0.1))
+    if not profile.get("weight_kg"):
+        writer.line("الوزن مش مكتوب، فمؤشر كتلة الجسم مش محسوب. من الشاشة: اضغط w واكتب وزنك.",
+                    size=10, colour=(0.6, 0.25, 0.1))
+
+    writer.space(6)
+    height = measurement.get("height")
+    weight = measurement.weight_kg
+    writer.line("الطول: " + (height.value_text() if height and height.value else "مش متعاير"),
+                size=11, gap=4)
+    writer.line("الوزن: " + (f"{weight:.0f} كجم (مكتوب بإيدك)" if weight else "مش مكتوب"),
+                size=11, gap=4)
+    if measurement.bmi:
+        writer.line(f"مؤشر كتلة الجسم: {measurement.bmi:.1f} — {_bmi_category(measurement.bmi)}",
+                    size=11, gap=8)
+    writer.space(4)
+    writer.line("القياسات", size=14, gap=8, bold=True)
+    writer.table_row(["القياس", "القيمة", "المدى المنشور", "الحالة"], bold=True)
+    writer.rule()
+    for metric in measurement.metrics:
+        verdict = metric.in_range()
+        colour = (0.1, 0.1, 0.12) if verdict is None else ((0.1, 0.45, 0.2) if verdict
+                                                          else (0.65, 0.2, 0.1))
+        writer.table_row([metric.name, metric.value_text(), metric.normal_text or "-",
+                          metric.status_ar()], colour=colour)
+    writer.space(8)
+
+    methods = [m for m in measurement.metrics if m.method]
+    if methods:
+        writer.line("إزاي اتقاست كل حاجة", size=14, gap=8, bold=True)
+        for metric in methods:
+            writer.line(f"{metric.name}: {metric.method}", size=9, gap=5)
+            if metric.note:
+                writer.line(metric.note, size=9, gap=9, colour=(0.35, 0.35, 0.4))
+        writer.space(4)
+
+    sources = {}
+    for metric in measurement.metrics:
+        name, url = metric.source()
+        if name:
+            sources[name] = url
+    if sources:
+        writer.line("المصادر", size=14, gap=8, bold=True)
+        for name, url in sources.items():
+            writer.line(f"{name} — {_ltr(url)}", size=8, gap=6, colour=(0.3, 0.3, 0.35))
+        writer.space(4)
+
+    writer.rule()
+    writer.line(NOT_MEDICAL, size=10, gap=6, colour=(0.55, 0.2, 0.1))
+    writer.finish()
+    return out
+
+
+def report_name(folder: str | Path | None = None) -> Path:
+    """Where a new report goes: next to the app, with the date in the name."""
+    base = Path(folder) if folder else Path(asset_path(".")).resolve().parent
+    stamp = time.strftime("%Y-%m-%d_%H%M")
+    return base / f"body_dots_report_{stamp}.pdf"

@@ -24,7 +24,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import statistics
+import subprocess
 import sys
 import threading
 import time
@@ -34,6 +36,8 @@ from pathlib import Path
 from bd import __version__
 from bd import config as config_module
 from bd import i18n
+from bd import measure as measure_module
+from bd import profile as profile_module
 from bd.assets import asset_path
 from bd.pose import PoseDetector
 from bd.render import FONT_NAME, Renderer
@@ -42,6 +46,43 @@ from bd.tracking import PresenceTracker
 
 LOG_NAME = "body_dots.log"
 ESC = 27
+ENTER = (13, 10)
+
+#: digits typed on an Arabic keyboard arrive as Arabic-Indic or Persian numerals
+DIGITS = {}
+DIGITS.update({0x0660 + i: str(i) for i in range(10)})
+DIGITS.update({0x06F0 + i: str(i) for i in range(10)})
+
+
+def typed_char(key: int) -> str:
+    """One typed character, in ASCII, whatever keyboard layout sent it."""
+    if key in DIGITS:
+        return DIGITS[key]
+    if 48 <= key <= 57:
+        return chr(key)
+    if key in (ord("."), ord(",")):
+        return "."
+    return ""
+
+
+def app_dir() -> Path:
+    """Where the app lives: the exe's folder when frozen, else the repo."""
+    return (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False)
+            else Path(__file__).resolve().parent)
+
+
+def open_file(path: Path) -> bool:
+    """Open the report the way the user's system opens files."""
+    try:
+        if sys.platform == "win32":
+            os.startfile(str(path))          # noqa: S606  (the user asked for it)
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(path)])
+        else:
+            subprocess.Popen(["xdg-open", str(path)])
+        return True
+    except Exception:
+        return False
 
 
 # -- logging that survives a windowed build --------------------------------
@@ -166,6 +207,7 @@ def open_camera(cv2, settings: dict):
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="See every person in front of the camera as dots and bones.")
     parser.add_argument("--config", help="path to an optional settings JSON file")
+    parser.add_argument("--profile", help="where height, weight and calibration are kept")
     parser.add_argument("--camera", type=int, help="camera index (overrides the settings)")
     parser.add_argument("--no-hud", action="store_true", help="start with the text hidden")
     parser.add_argument("--self-test", action="store_true",
@@ -244,7 +286,9 @@ def self_test(settings: dict, image: str | None = None, out: str | None = None,
 
 
 def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
-               stop_event: threading.Event | None = None) -> int:
+               stop_event: threading.Event | None = None,
+               profile: dict | None = None,
+               profile_path: str | os.PathLike | None = None) -> int:
     """The frame loop. Everything it needs is passed in, so tests can drive it."""
     window = str(settings.get("window_name", "Body Dots"))
     hotkeys = settings.get("hotkeys", {})
@@ -255,6 +299,9 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
     blocked_mean = float(settings.get("camera_blocked_mean", 12.0))
     blocked_frames = int(settings.get("camera_blocked_frames", 15))
 
+    profile = dict(profile or {})
+    profile_path = Path(profile_path) if profile_path else profile_module.default_path()
+
     frame_index = 0
     fps = 0.0
     last_time = time.time()
@@ -264,6 +311,88 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
     dark_streak = 0
     blocked = False
     state = None
+    persons_now: list = []
+    input_mode = ""
+    typed = ""
+    notice_text = ""
+    notice_until = 0.0
+    measurement = None
+    report_path: Path | None = None
+
+    def tell(text: str, seconds: float = 5.0) -> None:
+        nonlocal notice_text, notice_until
+        notice_text, notice_until = text, time.time() + seconds
+        renderer.notice = text
+        say(text)
+
+    def remember() -> None:
+        try:
+            profile_module.save(profile, profile_path)
+        except OSError as exc:
+            tell(f"مقدرتش أحفظ الإعدادات: {exc}", 8)
+
+    def do_measure(width: int, height: int) -> None:
+        nonlocal measurement, report_path
+        if not persons_now:
+            tell("مفيش حد في الكادر. قف قدام الكاميرا وخلي جسمك كله باين.", 6)
+            return
+        ok, reason = measure_module.can_measure(persons_now[0])
+        if not ok:
+            tell(reason, 7)
+            return
+        try:
+            from bd import report as report_module
+        except ImportError:
+            tell("ناقص مكتبة reportlab. شغّل: pip install -r requirements.txt", 8)
+            return
+        result = measure_module.measure(persons_now[0], (width, height), profile)
+        folder = settings.get("report_dir") or app_dir()
+        path = report_module.report_name(folder)
+        try:
+            report_module.build_report(result, path, profile)
+        except Exception as exc:                      # a report must never crash the app
+            tell(f"مقدرتش أكتب التقرير: {exc}", 8)
+            log_line(traceback.format_exc())
+            return
+        measurement = result
+        report_path = path
+        tell(f"التقرير اتحفظ: {path.name} — دوس o تفتحه", 9)
+
+    def finish_typing() -> None:
+        nonlocal input_mode, typed
+        mode, value = input_mode, typed
+        input_mode, typed = "", ""
+        try:
+            number = float(value)
+        except ValueError:
+            tell("مقدرتش أقرا الرقم. اكتب أرقام بس، وبعدين Enter.", 6)
+            return
+        if mode == "height":
+            if not (90 <= number <= 250):
+                tell("الطول لازم يكون بين 90 و 250 سم.", 6)
+                return
+            if not persons_now:
+                tell("قف قدام الكاميرا وخلي جسمك كله باين، وبعدين اكتب طولك.", 7)
+                return
+            ok, reason = measure_module.can_measure(persons_now[0])
+            if not ok:
+                tell(reason, 7)
+                return
+            profile["height_cm"] = number
+            profile["cm_per_px"] = measure_module.calibrate(persons_now[0], HEIGHT_FALLBACK[0], number)
+            profile["calibrated_at"] = time.strftime("%Y-%m-%d %H:%M")
+            remember()
+            tell(f"تمت المعايرة على طول {number:.0f} سم. أي حد تاني هيتقاس بالنسبة لك.", 7)
+        elif mode == "weight":
+            if not (25 <= number <= 300):
+                tell("الوزن لازم يكون بين 25 و 300 كجم.", 6)
+                return
+            profile["weight_kg"] = number
+            profile["updated_at"] = time.strftime("%Y-%m-%d %H:%M")
+            remember()
+            tell(f"تم حفظ الوزن: {number:.0f} كجم.", 5)
+
+    HEIGHT_FALLBACK = [720]          # the frame height, refreshed below
 
     while running:
         ok, frame = capture.read()
@@ -274,6 +403,7 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
         if settings.get("mirror", True):
             frame = cv2.flip(frame, 1)
         height, width = frame.shape[:2]
+        HEIGHT_FALLBACK[0] = height
         frame_index += 1
 
         # A lid closed over the built-in camera sends black frames. Say so
@@ -291,11 +421,12 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
 
         if blocked:
             state = tracker.update([], frame_index)
+            persons_now = []
         elif state is None or frame_index % detect_interval == 0:
             started = time.perf_counter()
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            persons = detector.detect(rgb, frame_index)
-            state = tracker.update(persons, frame_index)
+            persons_now = detector.detect(rgb, frame_index)
+            state = tracker.update(persons_now, frame_index)
             took_ms = (time.perf_counter() - started) * 1000.0
             detect_times.append(took_ms)
             if len(detect_times) > 12:
@@ -313,15 +444,52 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
         last_time = now
         fps = (1.0 / elapsed) if fps == 0.0 else (fps * 0.9 + (1.0 / elapsed) * 0.1)
 
+        if notice_text and now > notice_until:
+            notice_text = ""
+            renderer.notice = ""
+        if input_mode == "height":
+            renderer.prompt = f"اكتب طولك بالسنتيمتر وبعدين Enter:  {typed}"
+        elif input_mode == "weight":
+            renderer.prompt = f"اكتب وزنك بالكيلوجرام وبعدين Enter:  {typed}"
+        else:
+            renderer.prompt = ""
+        renderer.measurement = measurement
+
         canvas = renderer.draw(state, (width, height), fps, (width, height), detector.last_pass)
         cv2.imshow(window, canvas)
 
         key = cv2.waitKey(1) & 0xFF
-        if key == ESC or key == ord(str(hotkeys.get("quit_alt", "q"))):
+        if input_mode:
+            if key in ENTER:
+                finish_typing()
+            elif key == ESC:
+                input_mode, typed = "", ""
+                tell("اتلغى.", 3)
+            elif key in (8, 127):
+                typed = typed[:-1]
+            else:
+                character = typed_char(key)
+                if character:
+                    typed = (typed + character)[:6]
+        elif key == ESC or key == ord(str(hotkeys.get("quit_alt", "q"))):
             running = False
         elif key == ord(str(hotkeys.get("hud", "h"))):
             hud_visible = not hud_visible
             renderer.hud = hud_visible
+        elif key == ord("c"):
+            input_mode, typed = "height", ""
+            tell("قف مستقيم في نص الكادر، واكتب طولك بالسنتيمتر وبعدين Enter.", 8)
+        elif key == ord("w"):
+            input_mode, typed = "weight", ""
+            tell("اكتب وزنك بالكيلوجرام وبعدين Enter. الوزن مبيتقاسش بالكاميرا.", 8)
+        elif key == ord("m"):
+            do_measure(width, height)
+        elif key == ord("o"):
+            if report_path and report_path.exists():
+                if not open_file(report_path):
+                    tell(f"مقدرتش أفتح التقرير. مكانه: {report_path}", 8)
+            else:
+                tell("مفيش تقرير لسه. دوس m وانت قدام الكاميرا.", 5)
 
         if stop_event is not None and stop_event.is_set():
             running = False
@@ -374,6 +542,7 @@ def main(argv=None) -> int:
         say(i18n.bilingual("missing_model", path=exc))
         return 2
 
+    profile, profile_file = profile_module.load(args.profile)
     tracker = PresenceTracker(settings)
     capture, index = open_camera(cv2, settings)
     if capture is None:
@@ -393,7 +562,8 @@ def main(argv=None) -> int:
         say(f"settings: {config_path}")
     code = 0
     try:
-        code = run_camera(settings, detector, renderer, tracker, capture, cv2, stop_event)
+        code = run_camera(settings, detector, renderer, tracker, capture, cv2, stop_event,
+                          profile=profile, profile_path=profile_file)
     except KeyboardInterrupt:
         code = 0
     except Exception:

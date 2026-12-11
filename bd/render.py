@@ -41,6 +41,7 @@ LABEL_HINT = "Esc للخروج   •   h لإخفاء الشاشة"
 LABEL_PERSON = "شخص {number}"
 LABEL_CAMERA_BLOCKED = "الكاميرا متغطية — افتح غطا اللابتوب"
 LABEL_CAMERA_BLOCKED_HINT = "الكاميرا مش شايفة حاجة، فمفيش حاجة تتشاف"
+LABEL_MEASURE_HINT = "m للقياس   •   c للطول   •   w للوزن"
 
 
 def shade(color: tuple[int, int, int], factor: float) -> tuple[int, int, int]:
@@ -60,6 +61,10 @@ class Renderer:
         self.text = text or ArabicText(asset_path(FONT_NAME), int(self.settings["font_size"]))
         self.title_size = int(self.settings.get("title_font_size", 30))
         self.body_size = int(self.settings.get("font_size", 26))
+        #: the typing prompt, the short notice and the last measurement, set by the app loop
+        self.prompt = ""
+        self.notice = ""
+        self.measurement = None
         self.small_size = max(12, int(self.settings.get("font_size", 26) * 0.72))
         self._backgrounds: dict[tuple[int, int], np.ndarray] = {}
         self.hud = bool(self.settings.get("hud", True))
@@ -193,7 +198,58 @@ class Renderer:
 
         if self.hud:
             self._draw_hud(frame, state, width, height, fps, resolution, source)
+            self._draw_measurement(frame, width, height)
+            self._draw_prompt(frame, width, height)
+            self._draw_notice(frame, width, height)
         return frame
+
+    def _draw_measurement(self, frame, width: int, height: int) -> None:
+        """A short panel with the last measurement, and the knee angles on the body."""
+        measurement = self.measurement
+        if measurement is None:
+            return
+        rows = []
+        height_row = measurement.get("height")
+        if height_row is not None and height_row.value:
+            rows.append(f"الطول: {height_row.value_text()}")
+        if measurement.weight_kg:
+            rows.append(f"الوزن: {measurement.weight_kg:.0f} كجم")
+        if measurement.bmi:
+            rows.append(f"كتلة الجسم: {measurement.bmi:.1f}")
+        for metric in measurement.metrics:
+            if metric.key.startswith("knee_angle") and metric.value is not None:
+                side = "شمال" if metric.key.endswith("left") else "يمين"
+                rows.append(f"ركبة {side}: {metric.value:.0f}°")
+        if not rows:
+            return
+        widest = max(self.text.measure(row, self.small_size)[0] for row in rows)
+        panel_w = widest + 48
+        panel_h = len(rows) * (self.small_size + 8) + 20
+        top = height - panel_h - 118
+        self._panel(frame, width - panel_w - 16, top, panel_w, panel_h, alpha=0.8)
+        for index, row in enumerate(rows):
+            self.text.draw(frame, row, (width - 24, top + 16 + index * (self.small_size + 8)),
+                           TEXT, anchor="rt", size=self.small_size)
+
+    def _draw_prompt(self, frame, width: int, height: int) -> None:
+        if not self.prompt:
+            return
+        text_w, text_h = self.text.measure(self.prompt, self.body_size)
+        panel_w = min(width - 32, text_w + 44)
+        self._panel(frame, (width - panel_w) // 2, height - 76, panel_w, text_h + 28, alpha=0.9)
+        self.text.draw(frame, self.prompt, (width // 2, height - 76 + (text_h + 28) // 2),
+                       TEXT, anchor="mc", size=self.body_size)
+
+    def _draw_notice(self, frame, width: int, height: int) -> None:
+        """A short sentence near the bottom, clear of the body and the hints."""
+        if not self.notice:
+            return
+        text_w, text_h = self.text.measure(self.notice, self.small_size)
+        panel_w = min(width - 32, text_w + 36)
+        top = height - 92
+        self._panel(frame, (width - panel_w) // 2, top, panel_w, text_h + 22, alpha=0.88)
+        self.text.draw(frame, self.notice, (width // 2, top + (text_h + 22) // 2),
+                       AMBER, anchor="mc", size=self.small_size)
 
     def _draw_hud(self, frame, state, width: int, height: int, fps: float,
                   resolution, source: str) -> None:
@@ -239,7 +295,8 @@ class Renderer:
 
         # top right: fps and the camera size
         if self.settings.get("show_fps", True):
-            self._latin(frame, f"{fps:4.1f} fps", (width - 16, 16), 0.52, DIM, 1, "rt")
+            self.text.draw(frame, f"{fps:.0f} إطار/ث", (width - 16, 16), DIM, anchor="rt",
+                           size=self.small_size)
         if resolution and self.settings.get("show_debug", True):
             self._latin(frame, f"{resolution[0]}x{resolution[1]}", (width - 16, 40), 0.45,
                         shade(DIM, 0.8), 1, "rt")
@@ -260,6 +317,9 @@ class Renderer:
                                    anchor="cb", size=self.small_size)
 
         # bottom hint
+        measure_hint = LABEL_MEASURE_HINT
+        self.text.draw(frame, measure_hint, (width - 16, height - 30), DIM, anchor="rc",
+                       size=self.small_size)
         hint_width, _ = self.text.measure(LABEL_HINT, self.small_size)
         self._panel(frame, 16, height - 46, hint_width + 24, 32, alpha=0.55)
         self.text.draw(frame, LABEL_HINT, (28, height - 30), DIM, anchor="lc",

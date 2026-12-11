@@ -90,7 +90,7 @@ DEFAULTS: dict = {
     # --- interface --------------------------------------------------------
     "hud": True,
     "show_fps": True,
-    "show_debug": True,          # the camera size and the detector's pass, small
+    "show_debug": False,         # camera size and which pass found the body (English, for me)
     "font_size": 26,
     "title_font_size": 30,
     "window_name": "Body Dots",

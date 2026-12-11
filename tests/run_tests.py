@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 MODULES = ("test_config", "test_text", "test_pose", "test_tracking", "test_render",
-           "test_app_loop")
+           "test_measure", "test_profile", "test_report", "test_app_loop")
 
 
 def main() -> int:

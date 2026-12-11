@@ -7,6 +7,8 @@ mediapipe==0.10.21
 pillow
 arabic-reshaper
 python-bidi
+# The measurement report is a PDF, drawn with ReportLab.
+reportlab
 # Optional: makes Esc work even when another window has focus. The app runs
 # without it, and says so in the log.
 keyboard

@@ -108,3 +108,59 @@ def test_a_covered_camera_is_told_apart_from_a_dark_room():
 def test_keeping_the_machine_awake_is_a_no_op_off_windows():
     # the tests run on Linux and macOS; nothing there should pretend to work
     assert body_dots.keep_awake(True) in (True, False)
+
+
+def test_typing_a_height_calibrates_and_is_remembered():
+    with tempfile.TemporaryDirectory() as folder:
+        profile = Path(folder) / "profile.json"
+        keys = [ord("c"), ord("1"), ord("7"), ord("5"), 13]
+        with contextlib.redirect_stdout(io.StringIO()):
+            run = run_app([[person()]] * 8, frames=8, keys=keys,
+                          argv=["--profile", str(profile),
+                                "--config", str(Path(folder) / "none.json")])
+        assert run.exit_code == 0
+        saved = json.loads(profile.read_text(encoding="utf-8"))
+        assert saved["height_cm"] == 175.0
+        assert saved["cm_per_px"] > 0
+
+
+def test_a_saved_weight_is_picked_up_on_the_next_run():
+    with tempfile.TemporaryDirectory() as folder:
+        profile = Path(folder) / "profile.json"
+        profile.write_text(json.dumps({"height_cm": 175.0, "weight_kg": 78.0, "cm_per_px": 0.5}),
+                           encoding="utf-8")
+        keys = [ord("w"), ord("8"), ord("0"), 13]
+        with contextlib.redirect_stdout(io.StringIO()):
+            run = run_app([[person()]] * 8, frames=8, keys=keys,
+                          argv=["--profile", str(profile),
+                                "--config", str(Path(folder) / "none.json")])
+        assert run.exit_code == 0
+        saved = json.loads(profile.read_text(encoding="utf-8"))
+        assert saved["weight_kg"] == 80.0
+        assert saved["height_cm"] == 175.0, "the height must survive a weight change"
+
+
+def test_pressing_m_with_someone_in_frame_writes_a_report():
+    with tempfile.TemporaryDirectory() as folder:
+        settings_file = Path(folder) / "cfg.json"
+        settings_file.write_text(json.dumps({"report_dir": folder}), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            run = run_app([[person()]] * 4, frames=4, keys=[ord("m")],
+                          argv=["--config", str(settings_file),
+                                "--profile", str(Path(folder) / "p.json")])
+        assert run.exit_code == 0
+        reports = list(Path(folder).glob("*.pdf"))
+        assert len(reports) == 1, f"expected one report, got {reports}"
+        assert reports[0].stat().st_size > 1500
+
+
+def test_pressing_m_with_nobody_in_frame_writes_nothing_and_keeps_running():
+    with tempfile.TemporaryDirectory() as folder:
+        settings_file = Path(folder) / "cfg.json"
+        settings_file.write_text(json.dumps({"report_dir": folder}), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            run = run_app([[]] * 4, frames=4, keys=[ord("m")],
+                          argv=["--config", str(settings_file),
+                                "--profile", str(Path(folder) / "p.json")])
+        assert run.exit_code == 0
+        assert list(Path(folder).glob("*.pdf")) == []
