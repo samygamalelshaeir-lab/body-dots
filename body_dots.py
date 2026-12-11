@@ -41,6 +41,7 @@ from bd import profile as profile_module
 from bd.assets import asset_path
 from bd.pose import PoseDetector
 from bd.render import FONT_NAME, Renderer
+from bd.security import SecurityMode
 from bd.text import ArabicText
 from bd.tracking import PresenceTracker
 
@@ -319,7 +320,8 @@ def self_test(settings: dict, image: str | None = None, out: str | None = None,
 def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
                stop_event: threading.Event | None = None,
                profile: dict | None = None,
-               profile_path: str | os.PathLike | None = None) -> int:
+               profile_path: str | os.PathLike | None = None,
+               security: SecurityMode | None = None) -> int:
     """The frame loop. Everything it needs is passed in, so tests can drive it."""
     window = str(settings.get("window_name", "Body Dots"))
     hotkeys = settings.get("hotkeys", {})
@@ -531,6 +533,12 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
         state.camera_blocked = blocked
 
         now = time.time()
+        if security is not None and security.active:
+            # Security mode watches every frame, not only the frames the pose
+            # model ran on, so a clip never drops the seconds in between.
+            security.note_camera(not blocked)
+            security.on_frame(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB),
+                              bool(persons_now) and not blocked, now)
         elapsed = max(1e-6, now - last_time)
         last_time = now
         fps = (1.0 / elapsed) if fps == 0.0 else (fps * 0.9 + (1.0 / elapsed) * 0.1)
@@ -586,6 +594,13 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
         elif key == ord("s"):
             side_countdown = time.time() + float(settings.get("side_countdown_seconds", 3.0))
             tell("قف بجنبك للكاميرا، جسمك ناحية الشمال، واستنى 3 ثواني.", 4)
+        elif key == ord("t"):
+            if security is None:
+                tell("وضع الأمان مش متاح.", 4)
+            elif security.toggle():
+                tell(f"وضع الأمان شغال. افتح من تليفونك على نفس الواي فاي: {security.url()}", 12)
+            else:
+                tell("وضع الأمان اتوقف.", 4)
         elif key == ord("o"):
             if report_path and report_path.exists():
                 if not open_file(report_path):
@@ -665,9 +680,10 @@ def main(argv=None) -> int:
     if config_path:
         say(f"settings: {config_path}")
     code = 0
+    security = SecurityMode(settings.get("security") or {}, base_dir=app_dir(), log=say)
     try:
         code = run_camera(settings, detector, renderer, tracker, capture, cv2, stop_event,
-                          profile=profile, profile_path=profile_file)
+                          profile=profile, profile_path=profile_file, security=security)
     except KeyboardInterrupt:
         code = 0
     except Exception:
@@ -675,6 +691,10 @@ def main(argv=None) -> int:
         say(details)
         code = 1
     finally:
+        try:
+            security.stop()
+        except Exception:
+            pass
         keep_awake(False)
         try:
             capture.release()
