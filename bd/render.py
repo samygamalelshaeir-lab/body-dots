@@ -14,6 +14,8 @@ from __future__ import annotations
 import math
 
 import cv2
+from datetime import datetime
+
 import numpy as np
 
 from .assets import asset_path
@@ -60,6 +62,36 @@ def blend(a: tuple[int, int, int], b: tuple[int, int, int], t: float) -> tuple[i
 
 # the bottom strip of the window that the two hint lines live in
 HINT_BAND = 44
+
+
+def _qr_image(text: str, size: int = 88):
+    """A QR code as a BGR image, or None when the optional package is absent.
+
+    Drawn from the matrix rather than through an image library, so it needs
+    nothing but the QR encoder itself.
+    """
+    try:
+        import qrcode
+    except Exception:
+        return None
+    try:
+        code = qrcode.QRCode(border=1, box_size=1)
+        code.add_data(text)
+        code.make(fit=True)
+        matrix = code.get_matrix()
+    except Exception:
+        return None
+    rows = len(matrix)
+    if not rows:
+        return None
+    cell = max(2, size // rows)
+    img = np.zeros((rows * cell, rows * cell, 3), np.uint8)
+    img[:] = (255, 255, 255)
+    for row, line in enumerate(matrix):
+        for col, on in enumerate(line):
+            if on:
+                img[row * cell:(row + 1) * cell, col * cell:(col + 1) * cell] = (0, 0, 0)
+    return img
 
 
 class Renderer:
@@ -218,12 +250,63 @@ class Renderer:
             border = shade(DIM, 0.45)
         cv2.rectangle(frame, (0, 0), (width - 1, height - 1), border, 3)
 
+        security = getattr(self, "security", None)
+        if security is not None and getattr(security, "active", False):
+            self.security_panel(frame, width, height, security)
         if self.hud:
             self._draw_hud(frame, state, width, height, fps, resolution, source)
             self._draw_measurement(frame, width, height)
             self._draw_prompt(frame, width, height)
             self._draw_notice(frame, width, height)
         return frame
+
+    def security_panel(self, frame, width: int, height: int, mode) -> None:
+        """The security mode panel: state, last event, disk, phone address, QR.
+
+        Everything a person needs to trust the mode at a glance, on the frame
+        itself, so it is visible without opening anything.
+        """
+        box_w = 372
+        box_h = 236
+        x = width - box_w - 16
+        y = 16
+        self._panel(frame, x, y, box_w, box_h, color=(18, 20, 24), alpha=0.84)
+        self.text.draw(frame, "وضع الأمان", (x + box_w - 14, y + 10),
+                       color=(126, 224, 129), anchor="rt", size=self.title_size)
+        clips = len(mode.events)
+        mb = mode.bytes_used() / (1024 * 1024)
+        last = ("لسه مفيش" if not mode.last_event_at else
+                datetime.fromtimestamp(mode.last_event_at).strftime("%H:%M:%S"))
+        camera = "الكاميرا شغالة" if mode.camera_ok else "الكاميرا مش شغالة"
+        lines = [
+            f"آخر حدث: {last}",
+            f"مقاطع محفوظة: {clips} · {mb:.0f} ميجا",
+            f"بيتحفظ {int(mode.settings['retention_days'])} يوم وبعدها بيتمسح",
+            camera,
+        ]
+        top = y + 46
+        for index, line in enumerate(lines):
+            self.text.draw(frame, line, (x + box_w - 14, top + index * (self.small_size + 8)),
+                           color=(232, 236, 240) if index != 3 or mode.camera_ok else (120, 130, 245),
+                           anchor="rt", size=self.small_size)
+        # the phone address, in Latin, and a QR of it, side by side so neither
+        # sits on top of the other
+        url = mode.url()
+        qr = _qr_image(url, size=92)
+        qr_left = x + 14
+        qr_top = y + box_h - 104
+        if qr is not None:
+            qh, qw = qr.shape[:2]
+            frame[qr_top:qr_top + qh, qr_left:qr_left + qw] = qr
+            text_x = qr_left + qw + 12
+        else:
+            text_x = qr_left
+        self._latin(frame, url.replace("http://", ""), (text_x, qr_top + 26), 0.44,
+                    color=(150, 182, 255))
+        self.text.draw(frame, "امسح الكود من تليفونك،", (x + box_w - 14, qr_top + 54),
+                       color=(160, 168, 176), anchor="rt", size=self.small_size)
+        self.text.draw(frame, "على نفس الواي فاي", (x + box_w - 14, qr_top + 54 + self.small_size + 6),
+                       color=(160, 168, 176), anchor="rt", size=self.small_size)
 
     def message_frame(self, text: str, width: int = 960, height: int = 420,
                       colour=TEXT) -> np.ndarray:

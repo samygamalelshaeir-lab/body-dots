@@ -681,6 +681,7 @@ def main(argv=None) -> int:
         say(f"settings: {config_path}")
     code = 0
     security = SecurityMode(settings.get("security") or {}, base_dir=app_dir(), log=say)
+    renderer.security = security
     try:
         code = run_camera(settings, detector, renderer, tracker, capture, cv2, stop_event,
                           profile=profile, profile_path=profile_file, security=security)
