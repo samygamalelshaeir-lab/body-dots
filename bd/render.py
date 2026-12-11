@@ -55,6 +55,10 @@ def blend(a: tuple[int, int, int], b: tuple[int, int, int], t: float) -> tuple[i
     return tuple(int(round(a[index] * (1.0 - t) + b[index] * t)) for index in range(3))
 
 
+# the bottom strip of the window that the two hint lines live in
+HINT_BAND = 44
+
+
 class Renderer:
     def __init__(self, settings: dict | None = None, text: ArabicText | None = None) -> None:
         self.settings = settings or DEFAULTS
@@ -208,11 +212,16 @@ class Renderer:
         """A whole frame of Arabic text, for when there is nothing else to show."""
         frame = self._background(width, height).copy()
         cv2.rectangle(frame, (0, 0), (width - 1, height - 1), shade(RED, 0.8), 3)
-        lines = self.wrap(text, self.title_size, width - 80)
-        top = height // 2 - (len(lines) * (self.title_size + 10)) // 2
+        max_width = width - 80
+        size = self.title_size
+        lines = self.wrap(text, size, max_width)
+        while size > 16 and max(self.text.measure(line, size)[0] for line in lines) > max_width:
+            size -= 2
+            lines = self.wrap(text, size, max_width)
+        top = height // 2 - (len(lines) * (size + 10)) // 2
         for index, line in enumerate(lines):
-            self.text.draw(frame, line, (width // 2, top + index * (self.title_size + 10)),
-                           colour, anchor="mt", size=self.title_size)
+            self.text.draw(frame, line, (width // 2, top + index * (size + 10)),
+                           colour, anchor="ct", size=size)
         return frame
 
     def wrap(self, text: str, size: int, max_width: int) -> list[str]:
@@ -256,20 +265,38 @@ class Renderer:
         widest = max(self.text.measure(row, self.small_size)[0] for row in rows)
         panel_w = widest + 48
         panel_h = len(rows) * (self.small_size + 8) + 20
-        top = height - panel_h - 118
+        notice_top = self.bottom_tops(height)[1]
+        floor = notice_top if notice_top is not None else height - HINT_BAND
+        top = floor - 12 - panel_h
         self._panel(frame, width - panel_w - 16, top, panel_w, panel_h, alpha=0.8)
         for index, row in enumerate(rows):
             self.text.draw(frame, row, (width - 24, top + 16 + index * (self.small_size + 8)),
                            TEXT, anchor="rt", size=self.small_size)
+
+    def bottom_tops(self, height: int) -> tuple[int | None, int | None]:
+        """Where the prompt and the notice go: stacked above the hint line.
+
+        Both panels are measured, so a longer sentence or a bigger font pushes
+        the stack up instead of covering the hints.
+        """
+        prompt_top = None
+        notice_top = None
+        if self.prompt:
+            prompt_top = height - HINT_BAND - 12 - (self.text.measure(self.prompt, self.body_size)[1] + 28)
+        if self.notice:
+            anchor = prompt_top if prompt_top is not None else height - HINT_BAND - 12
+            notice_top = anchor - 10 - (self.text.measure(self.notice, self.small_size)[1] + 22)
+        return prompt_top, notice_top
 
     def _draw_prompt(self, frame, width: int, height: int) -> None:
         if not self.prompt:
             return
         text_w, text_h = self.text.measure(self.prompt, self.body_size)
         panel_w = min(width - 32, text_w + 44)
-        self._panel(frame, (width - panel_w) // 2, height - 76, panel_w, text_h + 28, alpha=0.9)
-        self.text.draw(frame, self.prompt, (width // 2, height - 76 + (text_h + 28) // 2),
-                       TEXT, anchor="mc", size=self.body_size)
+        top = self.bottom_tops(height)[0]
+        self._panel(frame, (width - panel_w) // 2, top, panel_w, text_h + 28, alpha=0.9)
+        self.text.draw(frame, self.prompt, (width // 2, top + (text_h + 28) // 2),
+                       TEXT, anchor="cc", size=self.body_size)
 
     def _draw_notice(self, frame, width: int, height: int) -> None:
         """A short sentence near the bottom, clear of the body and the hints."""
@@ -277,10 +304,10 @@ class Renderer:
             return
         text_w, text_h = self.text.measure(self.notice, self.small_size)
         panel_w = min(width - 32, text_w + 36)
-        top = height - 92
+        top = self.bottom_tops(height)[1]
         self._panel(frame, (width - panel_w) // 2, top, panel_w, text_h + 22, alpha=0.88)
         self.text.draw(frame, self.notice, (width // 2, top + (text_h + 22) // 2),
-                       AMBER, anchor="mc", size=self.small_size)
+                       AMBER, anchor="cc", size=self.small_size)
 
     def _draw_hud(self, frame, state, width: int, height: int, fps: float,
                   resolution, source: str) -> None:

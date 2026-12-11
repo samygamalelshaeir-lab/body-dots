@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Every screen the app can show, drawn by the app itself, into one sheet."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "demo"))
+
+import body_dots  # noqa: E402
+from bd import config as config_module  # noqa: E402
+from bd.assets import asset_path  # noqa: E402
+from bd.i18n import msg  # noqa: E402
+from bd.pose import PoseDetector  # noqa: E402
+from bd.render import FONT_NAME, Renderer  # noqa: E402
+from bd.text import ArabicText  # noqa: E402
+from bd.tracking import PresenceTracker  # noqa: E402
+from make_shots import frame_from_photo, load_photo  # noqa: E402
+from shoot_measure import Shooter, StillCamera, StopAfter  # noqa: E402
+
+WIDTH, HEIGHT = 1280, 720
+
+
+def run(settings, frame, keys, frames, profile=None, profile_path="/tmp/shot_profile.json"):
+    """keys: {frame_number: key}, because the shooter presses on a chosen frame."""
+    renderer = Renderer(settings, ArabicText(asset_path(FONT_NAME), int(settings["font_size"])))
+    tracker = PresenceTracker(settings)
+    detector = PoseDetector(asset_path(settings["model"]), settings)
+    shooter = Shooter(keys if isinstance(keys, dict) else
+                      {index + 1: key for index, key in enumerate(keys)})
+    try:
+        body_dots.run_camera(settings, detector, renderer, tracker, StillCamera(frame), shooter,
+                             StopAfter(frames), profile=profile or {}, profile_path=profile_path)
+    finally:
+        detector.close()
+    return shooter.canvases[max(shooter.canvases)]
+
+
+def main() -> int:
+    settings, _, _ = config_module.load()
+    settings["show_fps"] = False
+    photo = frame_from_photo(load_photo("/downloads/photos/walkway.jpg"), WIDTH, HEIGHT)
+    empty = np.full((HEIGHT, WIDTH, 3), (26, 28, 33), dtype=np.uint8)
+    black = np.zeros((HEIGHT, WIDTH, 3), dtype=np.uint8)
+
+    screens = {}
+    screens["empty"] = run(settings, empty, {}, 4)
+    screens["person"] = run(settings, photo, {}, 4)
+    screens["first_run"] = run(settings, empty, {}, 3)
+    screens["typing_height"] = run(settings, photo, {1: ord("c"), 2: ord("1"), 3: ord("7")}, 4)
+    screens["typing_weight"] = run(settings, photo, {1: ord("w"), 2: ord("8")}, 3)
+    screens["side_countdown"] = run(settings, photo, {1: ord("s")}, 2)
+    blocked = dict(settings)
+    blocked["camera_blocked_frames"] = 3
+    screens["camera_blocked"] = run(blocked, black, {}, 6)
+    renderer = Renderer(settings, ArabicText(asset_path(FONT_NAME), int(settings["font_size"])))
+    screens["error_window"] = renderer.message_frame(msg("ar", "camera_error", index=0))
+
+    tiles = []
+    for name, canvas in screens.items():
+        small = cv2.resize(canvas, (640, 360), interpolation=cv2.INTER_AREA)
+        cv2.putText(small, name, (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (80, 200, 255), 2)
+        tiles.append(small)
+    rows = [np.hstack(tiles[i:i + 2]) for i in range(0, len(tiles), 2)]
+    sheet = np.vstack(rows)
+    out = Path("/downloads/vid/screens.png")
+    cv2.imwrite(str(out), sheet)
+    print(f"{out}: {len(screens)} screens")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

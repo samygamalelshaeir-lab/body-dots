@@ -106,7 +106,13 @@ class ArabicText:
 
     def draw(self, frame, text: str, xy: tuple[int, int], color=(238, 242, 246),
              anchor: str = "lt", size: int | None = None) -> tuple[int, int, int, int]:
-        """Blend one string onto a BGR frame. anchor: lt, ct, rt, lb, cb, rb."""
+        """Blend one string onto a BGR frame.
+
+        anchor is two letters: horizontal l/c/r then vertical t/c/b, so "ct"
+        centres on x and starts at the top, "rc" ends at x on the middle line.
+        """
+        if len(anchor) != 2 or anchor[0] not in "lcr" or anchor[1] not in "tcb":
+            raise ValueError(f"bad anchor {anchor!r}: use l/c/r then t/c/b")
         patch = self.render(text, tuple(color), size)
         height, width = patch.shape[:2]
         x, y = int(xy[0]), int(xy[1])

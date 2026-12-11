@@ -118,3 +118,44 @@ def test_the_window_says_the_camera_is_blocked_instead_of_nobody_in_frame():
     canvas = frame_with(state, renderer)
     assert canvas.shape[0] == HEIGHT
     assert renderer.text.measure(LABEL_CAMERA_BLOCKED, renderer.title_size)[0] > 0
+
+
+def test_the_error_window_keeps_its_text_inside_the_window():
+    renderer = make_renderer()
+    text = "مش لاقي الكاميرا (رقم 0). اتأكد إنها موصولة ومش مستخدمة في برنامج تاني."
+    canvas = renderer.message_frame(text)
+    # the two side columns of the frame must stay background, never text
+    for column in (8, 12, canvas.shape[1] - 13, canvas.shape[1] - 9):
+        strip = canvas[20:-20, column]
+        assert strip.max() < 120, "text runs off the edge of the error window"
+
+
+def test_a_bad_anchor_is_refused_instead_of_drawing_in_the_wrong_place():
+    renderer = make_renderer()
+    from bd.tracking import PresenceState
+
+    canvas = frame_with(PresenceState())
+    try:
+        renderer.text.draw(canvas, "تجربة", (10, 10), anchor="mt")
+    except ValueError:
+        return
+    raise AssertionError("an anchor that is not l/c/r + t/c/b must raise")
+
+
+def test_the_notice_sits_above_the_prompt_and_clear_of_the_hints():
+    renderer = make_renderer()
+    renderer.notice = "أول مرة: دوس c"
+    renderer.prompt = "اكتب طولك بالسنتيمتر"
+    from bd.tracking import PresenceState
+
+    canvas = frame_with(PresenceState(), renderer)
+    small = renderer.small_size
+    body = renderer.body_size
+    from bd.render import HINT_BAND
+
+    prompt_top, notice_top = renderer.bottom_tops(HEIGHT)
+    notice_bottom = notice_top + renderer.text.measure(renderer.notice, small)[1] + 22
+    prompt_bottom = prompt_top + renderer.text.measure(renderer.prompt, body)[1] + 28
+    assert notice_bottom <= prompt_top, "the notice must not sit on the prompt"
+    assert prompt_bottom <= HEIGHT - HINT_BAND, "the prompt must not sit on the hint line"
+    assert canvas.shape[0] == HEIGHT
