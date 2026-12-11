@@ -46,12 +46,22 @@ def test_a_person_is_drawn_with_bones_and_joints():
     assert frame.mean() < 90, f"the canvas is too bright for a dark background ({frame.mean():.0f})"
 
 
-def test_the_frame_is_empty_and_red_when_nobody_is_there():
+def test_an_empty_room_is_quiet_and_never_reads_as_a_problem():
     tracker = PresenceTracker(SETTINGS)
     state = tracker.update([], 1)
     frame = frame_with(state)
-    assert has_colour(frame, RED, tolerance=60), "the border should say nobody is there"
+    assert not has_colour(frame, RED, tolerance=60), \
+        "an empty room is a normal state, so nothing on it should be red"
     assert not has_colour(frame, BONE, tolerance=30), "no skeleton should be drawn"
+
+
+def test_a_covered_camera_is_the_only_red_state():
+    from bd.tracking import PresenceState
+
+    state = PresenceState()
+    state.camera_blocked = True
+    frame = frame_with(state)
+    assert has_colour(frame, RED, tolerance=60), "a covered camera must read as a problem"
 
 
 def test_a_held_body_is_drawn_in_the_warning_colour():

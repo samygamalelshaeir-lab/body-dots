@@ -531,11 +531,14 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
         if side_countdown:
             renderer.prompt = f"استنى {max(0, int(side_countdown - time.time()) + 1)}..."
         elif input_mode == "height":
-            renderer.prompt = f"اكتب طولك بالسنتيمتر وبعدين Enter:  {typed}"
+            renderer.prompt = "اكتب طولك بالسنتيمتر وبعدين Enter"
+            renderer.prompt_value = typed
         elif input_mode == "weight":
-            renderer.prompt = f"اكتب وزنك بالكيلوجرام وبعدين Enter:  {typed}"
+            renderer.prompt = "اكتب وزنك بالكيلوجرام وبعدين Enter"
+            renderer.prompt_value = typed
         else:
             renderer.prompt = ""
+            renderer.prompt_value = ""
         renderer.measurement = measurement
 
         canvas = renderer.draw(state, (width, height), fps, (width, height), detector.last_pass)

@@ -68,6 +68,9 @@ class Renderer:
         self.body_size = int(self.settings.get("font_size", 26))
         #: the typing prompt, the short notice and the last measurement, set by the app loop
         self.prompt = ""
+        #: what the user is typing, drawn on its own line so it never reads as
+        #: part of the Arabic sentence above it
+        self.prompt_value = ""
         self.notice = ""
         self.measurement = None
         self.small_size = max(12, int(self.settings.get("font_size", 26) * 0.72))
@@ -194,11 +197,16 @@ class Renderer:
         for track in state.persons:
             self.draw_person(frame, track, width, height)
 
-        border = BONE if state.in_frame else shade(RED, 0.75)
+        # red is kept for a real problem (a covered camera); an empty room is
+        # a normal state, so it gets a quiet border instead
         if getattr(state, "camera_blocked", False):
             border = RED
         elif state.held_count and not state.count:
             border = AMBER
+        elif state.in_frame:
+            border = BONE
+        else:
+            border = shade(DIM, 0.45)
         cv2.rectangle(frame, (0, 0), (width - 1, height - 1), border, 3)
 
         if self.hud:
@@ -283,21 +291,37 @@ class Renderer:
         prompt_top = None
         notice_top = None
         if self.prompt:
-            prompt_top = height - HINT_BAND - 12 - (self.text.measure(self.prompt, self.body_size)[1] + 28)
+            prompt_top = height - HINT_BAND - 12 - self._prompt_height()
         if self.notice:
             anchor = prompt_top if prompt_top is not None else height - HINT_BAND - 12
             notice_top = anchor - 10 - (self.text.measure(self.notice, self.small_size)[1] + 22)
         return prompt_top, notice_top
 
+    def _prompt_height(self) -> int:
+        """The prompt panel: the sentence, and the typed value under it if any."""
+        text_h = self.text.measure(self.prompt, self.body_size)[1]
+        if not self.prompt_value:
+            return text_h + 28
+        value_h = self.text.measure(self.prompt_value, self.title_size)[1]
+        return text_h + value_h + 34
+
     def _draw_prompt(self, frame, width: int, height: int) -> None:
         if not self.prompt:
             return
         text_w, text_h = self.text.measure(self.prompt, self.body_size)
-        panel_w = min(width - 32, text_w + 44)
+        value_w = self.text.measure(self.prompt_value, self.title_size)[0] if self.prompt_value else 0
+        panel_w = min(width - 32, max(text_w, value_w) + 44)
+        panel_h = self._prompt_height()
         top = self.bottom_tops(height)[0]
-        self._panel(frame, (width - panel_w) // 2, top, panel_w, text_h + 28, alpha=0.9)
-        self.text.draw(frame, self.prompt, (width // 2, top + (text_h + 28) // 2),
-                       TEXT, anchor="cc", size=self.body_size)
+        self._panel(frame, (width - panel_w) // 2, top, panel_w, panel_h, alpha=0.9)
+        if not self.prompt_value:
+            self.text.draw(frame, self.prompt, (width // 2, top + (panel_h) // 2),
+                           TEXT, anchor="cc", size=self.body_size)
+            return
+        self.text.draw(frame, self.prompt, (width // 2, top + 14), TEXT, anchor="ct",
+                       size=self.body_size)
+        self.text.draw(frame, self.prompt_value, (width // 2, top + 14 + text_h + 6),
+                       BONE, anchor="ct", size=self.title_size)
 
     def _draw_notice(self, frame, width: int, height: int) -> None:
         """A short sentence near the bottom, clear of the body and the hints."""
@@ -324,7 +348,7 @@ class Renderer:
             colour = AMBER
         else:
             label = LABEL_NOBODY
-            colour = RED
+            colour = DIM
 
         text_width, text_height = self.text.measure(label, self.title_size)
         panel_width = text_width + 54
