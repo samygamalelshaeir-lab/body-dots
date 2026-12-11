@@ -39,6 +39,8 @@ LABEL_LAST_KNOWN = "آخر نقطة معروفة"
 LABEL_WAITING = "استنى حد يقف قدام الكاميرا"
 LABEL_HINT = "Esc للخروج   •   h لإخفاء الشاشة"
 LABEL_PERSON = "شخص {number}"
+LABEL_CAMERA_BLOCKED = "الكاميرا متغطية — افتح غطا اللابتوب"
+LABEL_CAMERA_BLOCKED_HINT = "الكاميرا مش شايفة حاجة، فمفيش حاجة تتشاف"
 
 
 def shade(color: tuple[int, int, int], factor: float) -> tuple[int, int, int]:
@@ -183,7 +185,9 @@ class Renderer:
             self.draw_person(frame, track, width, height)
 
         border = BONE if state.in_frame else shade(RED, 0.75)
-        if state.held_count and not state.count:
+        if getattr(state, "camera_blocked", False):
+            border = RED
+        elif state.held_count and not state.count:
             border = AMBER
         cv2.rectangle(frame, (0, 0), (width - 1, height - 1), border, 3)
 
@@ -194,7 +198,10 @@ class Renderer:
     def _draw_hud(self, frame, state, width: int, height: int, fps: float,
                   resolution, source: str) -> None:
         # status pill, top left
-        if state.in_frame:
+        if getattr(state, "camera_blocked", False):
+            label = LABEL_CAMERA_BLOCKED
+            colour = RED
+        elif state.in_frame:
             label = LABEL_PERSON_IN
             colour = BONE
         elif state.held_count:
@@ -213,7 +220,9 @@ class Renderer:
                        anchor="lc", size=self.title_size)
 
         # second line: how many people, or a nudge when the frame is empty
-        if state.count > 1:
+        if getattr(state, "camera_blocked", False):
+            detail = LABEL_CAMERA_BLOCKED_HINT
+        elif state.count > 1:
             detail = LABEL_COUNT.format(count=state.count)
         elif state.count == 1:
             detail = ""

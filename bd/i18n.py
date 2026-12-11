@@ -48,6 +48,18 @@ MESSAGES: dict[str, dict[str, str]] = {
         "ar": "مفتاح Esc هيشتغل جوه نافذة الكاميرا بس (مقدرتش أعمل اختصار عام).",
         "en": "Esc works inside the camera window only (the global shortcut was not available).",
     },
+    "keep_awake": {
+        "ar": "التطبيق بيمنع اللاب من النوم وهو شغال، والشاشة ممكن تطفى أو تقفل الشاشة. لو قفلت الغطا الكاميرا بتتغطى ومش هتشوف حاجة.",
+        "en": "The app keeps the laptop awake while it runs, so the screen can go dark or be locked. A closed lid covers the camera and it will see nothing.",
+    },
+    "camera_blocked": {
+        "ar": "الكاميرا مش بتبعت صورة (الغطا مقفول؟). افتح الغطا أو اتأكد إن الكاميرا مش مغطاة.",
+        "en": "The camera is sending black frames (lid closed?). Open the lid or uncover the camera.",
+    },
+    "camera_back": {
+        "ar": "الكاميرا رجعت تشوف تاني.",
+        "en": "The camera can see again.",
+    },
     "self_test_ok": {
         "ar": "الفحص الذاتي نجح: الموديل والخط شغالين، و{count} شخص اتلقى في الصورة.",
         "en": "Self-test passed: model and font loaded, {count} person(s) found in the test image.",

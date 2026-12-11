@@ -54,6 +54,7 @@ class PresenceState:
     held_count: int = 0       # people kept on screen from the last few frames
     best_score: float = 0.0
     missing_streak: int = 0
+    camera_blocked: bool = False   # the camera is sending black frames
 
     def anyone(self) -> bool:
         return bool(self.persons)

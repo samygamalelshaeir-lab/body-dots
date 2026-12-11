@@ -106,3 +106,15 @@ def test_a_person_at_the_edge_still_draws_inside_the_frame():
     state = tracker.update([person(centre=(0.98, 0.5))], 1)
     frame = frame_with(state)
     assert has_colour(frame, BONE), "a body half out of the frame must still be drawn"
+
+
+def test_the_window_says_the_camera_is_blocked_instead_of_nobody_in_frame():
+    from bd.render import LABEL_CAMERA_BLOCKED
+    from bd.tracking import PresenceState
+
+    renderer = make_renderer()
+    state = PresenceState()
+    state.camera_blocked = True
+    canvas = frame_with(state, renderer)
+    assert canvas.shape[0] == HEIGHT
+    assert renderer.text.measure(LABEL_CAMERA_BLOCKED, renderer.title_size)[0] > 0

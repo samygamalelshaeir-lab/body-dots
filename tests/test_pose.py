@@ -33,13 +33,20 @@ class StubLandmarker:
         self.results = list(results)
         self.mode = mode
         self.calls = 0
+        self.sizes = []
+
+    def _record(self, image):
+        data = getattr(image, "data", None)
+        self.sizes.append(tuple(getattr(data, "shape", ())))
 
     def detect_for_video(self, image, timestamp):
         self.calls += 1
+        self._record(image)
         return self.results.pop(0) if self.results else _result([])
 
     def detect(self, image):
         self.calls += 1
+        self._record(image)
         return self.results.pop(0) if self.results else _result([])
 
     def close(self):
@@ -53,6 +60,11 @@ def make_detector(settings=None, video=None, scans=None):
     detector._core = tuple(detector.settings["core_landmarks"])
     detector._levels = [float(v) for v in detector.settings["detection_confidences"]]
     detector._strips = [tuple(box) for box in detector.settings["edge_scan_strips"]]
+    detector._far = bool(detector.settings.get("far_scan", True))
+    detector._far_boxes = [tuple(box) for box in detector.settings.get(
+        "far_scan_boxes", [(0.33, 0.2, 0.67, 1.0)])]
+    detector._max_fallbacks = int(detector.settings.get("max_fallbacks_per_frame", 0))
+    detector._probe_index = 0
     detector._video = video or StubLandmarker([])
     detector._scans = scans or {}
     detector._timestamp = 0
@@ -98,6 +110,7 @@ def test_lower_confidence_pass_rescues_a_person_the_normal_pass_missed():
     video = StubLandmarker([_result([])])
     low = StubLandmarker([_result([body(visibility=0.55)])], mode="image")
     detector = make_detector(video=video, scans={0.3: low})
+    detector._far = False            # this test is about the confidence ladder
     persons = detector.detect(np.zeros((480, 640, 3), np.uint8), 1)
     assert len(persons) == 1, "the low pass should have found the body"
     assert "confidence" in detector.last_pass
@@ -105,16 +118,65 @@ def test_lower_confidence_pass_rescues_a_person_the_normal_pass_missed():
 
 def test_edge_strip_scan_maps_the_body_back_into_the_frame():
     # every pass on the whole frame finds nothing, the left strip finds a body
-    video = StubLandmarker([_result([])])
-    low = StubLandmarker([_result([]), _result([body(centre=(0.5, 0.5))])], mode="image")
-    detector = make_detector(video=video, scans={0.3: StubLandmarker([_result([])], "image"),
+    video = StubLandmarker([_result([])] * 4)
+    low = StubLandmarker([_result([]), _result([]), _result([]),
+                          _result([body(centre=(0.5, 0.5))])], mode="image")
+    detector = make_detector(video=video, scans={0.3: StubLandmarker([_result([])] * 4, "image"),
                                                  0.2: low})
     detector._strips = [(0.0, 0.0, 0.5, 1.0)]
-    persons = detector.detect(np.zeros((480, 640, 3), np.uint8), 2)
-    assert len(persons) == 1
+    detector._far = False
+
+    persons = []
+    for index in range(1, 7):
+        persons = detector.detect(np.zeros((480, 640, 3), np.uint8), index)
+        if persons:
+            break
+    assert len(persons) == 1, "the left strip should have found the body within a few frames"
     assert detector.last_pass == "left edge"
     # a body in the middle of the left half lands around x = 0.25 of the frame
     assert 0.15 < persons[0].hip_centre()[0] < 0.35
+
+
+def test_the_widening_passes_take_turns_instead_of_all_running_in_one_frame():
+    # one extra scan per frame keeps a weak machine's frame rate usable
+    video = StubLandmarker([_result([])] * 8)
+    empty = StubLandmarker([_result([])] * 8, mode="image")
+    detector = make_detector(video=video, scans={0.3: empty, 0.2: empty})
+    detector._strips = [(0.0, 0.0, 0.5, 1.0), (0.5, 0.0, 1.0, 1.0)]
+    detector._max_fallbacks = 1
+    detector._far = False
+
+    for index in range(1, 6):
+        before = empty.calls
+        detector.detect(np.zeros((480, 640, 3), np.uint8), index)
+        assert empty.calls - before <= 1, "at most one extra scan in a single frame"
+        assert detector.last_pass == "nothing"
+
+
+def test_the_far_pass_crops_the_lower_middle_and_maps_the_body_back():
+    # a person small in the picture is found in a tight crop of the lower middle
+    video = StubLandmarker([_result([])] * 3)
+    scan = StubLandmarker([_result([]), _result([]), _result([body(centre=(0.5, 0.6))])],
+                          mode="image")
+    detector = make_detector(video=video, scans={0.3: StubLandmarker([_result([])] * 3, "image"),
+                                                 0.2: scan})
+    detector.settings = dict(SETTINGS)
+    detector.settings["edge_scan"] = False
+    detector._strips = []
+    detector._far = True
+    detector._far_boxes = [(0.33, 0.2, 0.67, 1.0)]
+    detector._levels = [0.5, 0.3, 0.2]
+
+    persons = []
+    for index in range(1, 6):
+        persons = detector.detect(np.zeros((480, 640, 3), np.uint8), index)
+        if persons:
+            break
+    assert len(persons) == 1, "the far crop should have found the body"
+    assert detector.last_pass == "far"
+    # the crop starts at x = 0.33 of the frame and is 0.34 wide, so a body in
+    # the middle of the crop lands near the middle of the frame
+    assert 0.4 < persons[0].hip_centre()[0] < 0.6
 
 
 def test_nobody_anywhere_is_reported_as_nothing():

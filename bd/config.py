@@ -46,9 +46,31 @@ DEFAULTS: dict = {
     # edges (someone walking past the wall, half out of the picture) and the
     # centre (someone standing far from the camera).
     "edge_scan": True,
-    "edge_scan_interval": 2,     # scan on every Nth empty frame
+    "edge_scan_min_visible": 2,  # a cropped body needs fewer points to count
     "edge_scan_strips": [[0.0, 0.0, 0.55, 1.0], [0.45, 0.0, 1.0, 1.0],
                          [0.25, 0.0, 0.75, 1.0]],
+    # The far passes: tight crops of the lower middle of the frame, where a
+    # person standing across the room appears. Cropping raises that body's
+    # share of the picture, which is what the model needs. Enlarging the pixels
+    # instead only blurred them, so that was measured and dropped.
+    "far_scan": True,
+    "far_scan_boxes": [[0.33, 0.2, 0.67, 1.0], [0.0, 0.2, 0.5, 1.0], [0.5, 0.2, 1.0, 1.0]],
+
+    # --- speed on a weak machine -----------------------------------------
+    # How many widening scans may run in one frame when nobody was found.
+    # 0 means all of them: finding the person matters more than the frame that
+    # pays for it, and detect_budget_ms below keeps the picture smooth by
+    # skipping whole detection frames instead.
+    "max_fallbacks_per_frame": 0,
+    # If a frame takes longer than this, detection runs on every Nth frame and
+    # the window keeps drawing in between, so the picture stays smooth.
+    "detect_budget_ms": 55.0,
+
+    # --- a camera that cannot see ----------------------------------------
+    # A closed lid covers the built-in camera: the frames go black, and the
+    # window says so instead of pretending to watch an empty room.
+    "camera_blocked_mean": 12.0,
+    "camera_blocked_frames": 15,
 
     # --- keeping a walking person on screen ------------------------------
     # A body that drops out for a frame or two keeps its last skeleton, drawn
@@ -76,7 +98,8 @@ DEFAULTS: dict = {
 
 #: values a hand-edited file must never break
 _MINIMUMS = {"hold_frames": 0, "exit_frames": 1, "max_persons": 1,
-             "font_size": 10, "title_font_size": 10, "edge_scan_interval": 1,
+             "font_size": 10, "title_font_size": 10, "edge_scan_min_visible": 1,
+             "camera_blocked_frames": 1,
              "core_min_visible": 1}
 
 

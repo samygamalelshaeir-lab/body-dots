@@ -22,6 +22,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 from .assets import asset_path
@@ -98,6 +99,18 @@ class PoseDetector:
         self._num_poses = int(self.settings["max_persons"])
         self._core = tuple(self.settings["core_landmarks"])
         self._strips = [tuple(box) for box in self.settings.get("edge_scan_strips", [])]
+        # The far passes: tight crops of the lower middle of the frame, where a
+        # person standing across the room appears. Cropping makes that body a
+        # bigger share of the picture, which is what the model needs; enlarging
+        # the pixels instead only blurs them, which was measured and dropped.
+        self._far = bool(self.settings.get("far_scan", True))
+        self._far_boxes = [tuple(box) for box in self.settings.get(
+            "far_scan_boxes", [(0.33, 0.2, 0.67, 1.0), (0.0, 0.2, 0.5, 1.0),
+                               (0.5, 0.2, 1.0, 1.0)])]
+        # 0 means every widening pass may run in the frame that needs it; a
+        # positive number caps how many run, and the passes then take turns.
+        self._max_fallbacks = int(self.settings.get("max_fallbacks_per_frame", 0))
+        self._probe_index = 0
 
         self._video = self._build(levels[0], vision.RunningMode.VIDEO)
         self._scans: dict[float, object] = {}
@@ -154,36 +167,77 @@ class PoseDetector:
             self.last_pass = "full"
             return persons
 
-        # Wider confidence range, same frame, only while nobody is visible.
-        for confidence in self._levels[1:]:
-            result = self._scan(confidence).detect(self._image(rgb))
-            persons = self._collect(result, f"confidence {confidence:g}")
+        # Nobody in the normal pass. The widening passes take turns across
+        # frames rather than all running in this one, so the frame rate stays
+        # usable on a weak laptop and a distant body is still picked up within
+        # a few frames, which the hold in bd/tracking.py covers.
+        probes = self._probes(rgb)
+        if not probes:
+            self.last_pass = "nothing"
+            return []
+
+        limit = int(getattr(self, "_max_fallbacks", 0))
+        count = len(probes) if limit <= 0 else min(len(probes), limit)
+        index = getattr(self, "_probe_index", 0) % len(probes)
+        for offset in range(count):
+            name, run = probes[(index + offset) % len(probes)]
+            persons = run()
             if persons:
-                self.last_pass = f"confidence {confidence:g}"
+                self._probe_index = (index + offset + 1) % len(probes)
+                self.last_pass = name
                 return persons
 
-        # Zoomed strips: the two frame edges and the middle.
-        interval = max(1, int(self.settings.get("edge_scan_interval", 2)))
-        if self.settings.get("edge_scan", True) and self._frame % interval == 0:
-            height, width = rgb.shape[:2]
-            scan = self._scan(self._levels[-1])
-            for name, box in zip(("left edge", "right edge", "centre"), self._strips):
-                x0 = int(box[0] * width)
-                y0 = int(box[1] * height)
-                x1 = max(x0 + 8, int(box[2] * width))
-                y1 = max(y0 + 8, int(box[3] * height))
-                crop = rgb[y0:y1, x0:x1]
-                if crop.size == 0:
-                    continue
-                result = scan.detect(self._image(crop))
-                persons = self._collect(result, name, crop_box=(x0, y0, x1 - x0, y1 - y0),
-                                        frame_size=(width, height), minimum=2)
-                if persons:
-                    self.last_pass = name
-                    return persons
-
+        self._probe_index = (index + count) % len(probes)
         self.last_pass = "nothing"
         return []
+
+    def _probes(self, rgb: np.ndarray) -> list:
+        """The widening passes for this frame, as (name, callable) pairs.
+
+        Ordered by what pays off first: the tight far crops, then the lower
+        confidence on the whole frame, then the edges, then the rest. The pass
+        that runs this frame is the one most likely to find a distant body.
+        """
+        probes: list = []
+
+        if getattr(self, "_far", False):
+            scan = self._scan(self._levels[-1])
+            for index, box in enumerate(getattr(self, "_far_boxes", [])):
+                name = "far" if index == 0 else f"far {index + 1}"
+                probes.append((name, lambda b=box, n=name, s=scan: self._strip(rgb, s, b, n)))
+
+        for confidence in self._levels[1:]:
+            name = f"confidence {confidence:g}"
+
+            def run_confidence(c=confidence, n=name):
+                return self._collect(self._scan(c).detect(self._image(rgb)), n)
+
+            probes.append((name, run_confidence))
+
+        if self.settings.get("edge_scan", True) and getattr(self, "_strips", None):
+            scan = self._scan(self._levels[-1])
+            for name, box in zip(("left edge", "right edge", "centre"), self._strips):
+                probes.append((name, lambda b=box, n=name, s=scan: self._strip(rgb, s, b, n)))
+        return probes
+
+    def _strip(self, rgb: np.ndarray, scan, box, name: str, scale: float = 1.0) -> list[Person]:
+        """Detect inside one cropped region, then map the body back to the frame."""
+        height, width = rgb.shape[:2]
+        x0 = int(box[0] * width)
+        y0 = int(box[1] * height)
+        x1 = max(x0 + 8, int(box[2] * width))
+        y1 = max(y0 + 8, int(box[3] * height))
+        crop = rgb[y0:y1, x0:x1]
+        if crop.size == 0:
+            return []
+        if scale and abs(scale - 1.0) > 1e-6:
+            crop = cv2.resize(crop, (max(8, int(crop.shape[1] * scale)),
+                                     max(8, int(crop.shape[0] * scale))),
+                              interpolation=cv2.INTER_CUBIC)
+        result = scan.detect(self._image(crop))
+        minimum = int(self.settings.get("edge_scan_min_visible", 2))
+        return self._collect(result, name, crop_box=(x0, y0, x1 - x0, y1 - y0),
+                             frame_size=(width, height), minimum=minimum)
 
     def _collect(self, result, origin: str, crop_box=None, frame_size=None,
                  minimum: int | None = None) -> list[Person]:

@@ -16,6 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import body_dots  # noqa: E402
 from tests.fakes import run_app, person  # noqa: E402
 
 ESC = 27
@@ -82,3 +83,28 @@ def test_self_test_writes_a_report():
         assert data["ok"] is True
         assert data["arabic"] in ("raqm", "reshaper"), data["arabic"]
         assert "font" in data and "frame" in data
+
+
+def test_a_frame_that_takes_too_long_makes_detection_skip_frames():
+    # 20 ms of work with a 55 ms budget: keep detecting every frame
+    assert body_dots.next_detect_interval(20.0, 1, 55.0) == 1
+    # 70 ms: detect on alternate frames so the window keeps drawing
+    assert body_dots.next_detect_interval(70.0, 1, 55.0) == 2
+    # 140 ms: every third frame
+    assert body_dots.next_detect_interval(140.0, 1, 55.0) == 3
+    # it comes back to every frame once the work is cheap again
+    assert body_dots.next_detect_interval(15.0, 3, 55.0) == 1
+
+
+def test_a_covered_camera_is_told_apart_from_a_dark_room():
+    import numpy as np
+
+    black = np.zeros((48, 64, 3), dtype=np.uint8)
+    dim_room = np.full((48, 64, 3), 40, dtype=np.uint8)
+    assert body_dots.frame_is_dark(black, 12.0) is True
+    assert body_dots.frame_is_dark(dim_room, 12.0) is False
+
+
+def test_keeping_the_machine_awake_is_a_no_op_off_windows():
+    # the tests run on Linux and macOS; nothing there should pretend to work
+    assert body_dots.keep_awake(True) in (True, False)

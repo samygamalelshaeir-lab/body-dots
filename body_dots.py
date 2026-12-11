@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Body Dots 1.0 - the whole body, drawn as dots and bones.
+"""Body Dots 2.0 - the whole body, drawn as dots and bones.
 
 Open it and it works: the camera starts, every person in front of the laptop
 is found with MediaPipe's pose model, and each one is drawn on a dark canvas as
@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import statistics
 import sys
 import threading
 import time
@@ -79,6 +80,61 @@ def build_renderer(settings: dict) -> Renderer:
     if not font.exists():
         raise FileNotFoundError(str(font))
     return Renderer(settings, ArabicText(font, int(settings["font_size"])))
+
+
+# -- staying awake --------------------------------------------------------
+ES_CONTINUOUS = 0x80000000
+ES_SYSTEM_REQUIRED = 0x00000001
+
+
+def keep_awake(enable: bool = True) -> bool:
+    """Ask Windows not to sleep while the app is watching.
+
+    Only the system is held awake, not the display, so the screen can still go
+    dark or be locked and the camera keeps running. On anything but Windows
+    this does nothing and returns False.
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+
+        flags = ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if enable else 0)
+        return bool(ctypes.windll.kernel32.SetThreadExecutionState(flags))
+    except Exception:
+        return False
+
+
+def next_detect_interval(median_ms: float, current: int, budget_ms: float) -> int:
+    """Frames to wait between detections, so the window keeps drawing smoothly."""
+    current = max(1, int(current))
+    if median_ms <= budget_ms * 0.7:
+        return 1
+    if median_ms > budget_ms * 2.0:
+        return 3
+    return max(2, current)
+
+
+def search_width(median_ms: float, budget_ms: float) -> int:
+    """How many widening scans a frame may run, given what the machine can afford.
+
+    0 means all of them: the best chance of finding someone far away. When the
+    machine is slow, the search narrows so the picture keeps moving instead of
+    freezing on every frame.
+    """
+    if median_ms <= budget_ms * 0.8:
+        return 0
+    if median_ms <= budget_ms * 1.6:
+        return 2
+    return 1
+
+
+def frame_is_dark(frame, mean_threshold: float = 12.0) -> bool:
+    """A covered camera sends a black frame; a dim room still has some signal."""
+    try:
+        return float(frame.mean()) <= float(mean_threshold)
+    except Exception:
+        return False
 
 
 def install_quit_hotkey(callback) -> bool:
@@ -195,10 +251,19 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
     hud_visible = bool(settings.get("hud", True))
     renderer.hud = hud_visible
 
+    budget_ms = float(settings.get("detect_budget_ms", 55.0))
+    blocked_mean = float(settings.get("camera_blocked_mean", 12.0))
+    blocked_frames = int(settings.get("camera_blocked_frames", 15))
+
     frame_index = 0
     fps = 0.0
     last_time = time.time()
     running = True
+    detect_interval = 1
+    detect_times: list[float] = []
+    dark_streak = 0
+    blocked = False
+    state = None
 
     while running:
         ok, frame = capture.read()
@@ -211,9 +276,37 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
         height, width = frame.shape[:2]
         frame_index += 1
 
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        persons = detector.detect(rgb, frame_index)
-        state = tracker.update(persons, frame_index)
+        # A lid closed over the built-in camera sends black frames. Say so
+        # rather than showing an empty room as if the camera were watching.
+        if frame_is_dark(frame, blocked_mean):
+            dark_streak += 1
+        else:
+            dark_streak = 0
+            if blocked:
+                blocked = False
+                say(i18n.bilingual("camera_back"))
+        if not blocked and dark_streak >= blocked_frames:
+            blocked = True
+            say(i18n.bilingual("camera_blocked"))
+
+        if blocked:
+            state = tracker.update([], frame_index)
+        elif state is None or frame_index % detect_interval == 0:
+            started = time.perf_counter()
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            persons = detector.detect(rgb, frame_index)
+            state = tracker.update(persons, frame_index)
+            took_ms = (time.perf_counter() - started) * 1000.0
+            detect_times.append(took_ms)
+            if len(detect_times) > 12:
+                detect_times.pop(0)
+            median_ms = statistics.median(detect_times)
+            detect_interval = next_detect_interval(median_ms, detect_interval, budget_ms)
+            if hasattr(detector, "_max_fallbacks"):
+                detector._max_fallbacks = search_width(median_ms, budget_ms)
+        if state is None:                      # first frame, before any detection
+            state = tracker.update([], frame_index)
+        state.camera_blocked = blocked
 
         now = time.time()
         elapsed = max(1e-6, now - last_time)
@@ -294,6 +387,8 @@ def main(argv=None) -> int:
         say(i18n.bilingual("hotkey_fallback"))
 
     say(i18n.bilingual("started"))
+    if keep_awake(True):
+        say(i18n.bilingual("keep_awake"))
     if config_path:
         say(f"settings: {config_path}")
     code = 0
@@ -306,6 +401,7 @@ def main(argv=None) -> int:
         say(details)
         code = 1
     finally:
+        keep_awake(False)
         try:
             capture.release()
         except Exception:
