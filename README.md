@@ -47,6 +47,33 @@ Get-FileHash .\BodyDots.exe -Algorithm SHA256
 
 ---
 
+## Code signing policy
+
+**بالعربي:** البرنامج مش موقّع رقميًا دلوقتي. المشروع قدّم طلب لـ SignPath Foundation
+عشان توقيع مجاني للمشاريع مفتوحة المصدر، ولو الطلب اتقبل، النسخ اللي هتتنشر بعد كده
+هتكون موقّعة منهم، وويندوز هيعرض **SignPath Foundation** كاسم الناشر. لحد ما ده يحصل،
+الملف اللي بتنزّله مش موقّع، فممكن ويندوز يحذّر منه، أو يمنعه خالص على الأجهزة اللي
+فيها Smart App Control شغال.
+
+Body Dots is not code signed today. This project has applied to
+[SignPath Foundation](https://signpath.org/) for free code signing of open source
+projects. If the application is approved, releases published from then on will be
+signed by SignPath Foundation, and Windows will show SignPath Foundation as the
+publisher of `BodyDots.exe`. Until then the download is unsigned, which is why
+Windows may warn about it, or block it on machines where Smart App Control is on.
+
+- **Authors, reviewers and approvers:** Samy Gamal
+  ([@samygamalelshaeir-lab](https://github.com/samygamalelshaeir-lab)). One person
+  holds all three roles for now: he reviews every change and approves every signing
+  request.
+- **Privacy:** This program will not transfer any information to other networked
+  systems unless specifically requested by the user or the person installing or
+  operating it. The pose model (MediaPipe, Apache 2.0) and the Arabic font (Noto
+  Naskh Arabic, SIL OFL) travel inside the exe and run locally. There is no
+  telemetry, no account and no network access at all.
+
+---
+
 ## الجديد في 3.0
 
 **3.0.1**: إصلاح للنسخة اللي بتتفتح وتقفل على ويندوز (كانت محتاجة مكتبة رسم مش مستخدمة في البرنامج). مفيش أي تغيير في القياسات.
