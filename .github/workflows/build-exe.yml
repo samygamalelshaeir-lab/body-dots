@@ -58,11 +58,19 @@ jobs:
           --exclude-module PySide2 --exclude-module PySide6 --exclude-module torch
           --exclude-module tensorflow --exclude-module pytest
           body_dots.py
-      - name: Check the frozen exe can load the model and draw Arabic
+      - name: Check the frozen exe can load the model, draw Arabic and write the PDF
+        # The exe is a windowed build, so PowerShell does not see its exit code:
+        # the check has to read the report the self-test writes, or a broken exe
+        # passes as a green build. It did once, and shipped a dead download.
         run: |
-          dist\BodyDots.exe --self-test --report selftest.json
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $process = Start-Process -FilePath "dist\BodyDots.exe" `
+            -ArgumentList '--self-test','--report','selftest.json' -Wait -PassThru
           Get-Content selftest.json
+          if (-not (Test-Path selftest.json)) { throw "the self-test wrote no report" }
+          $report = Get-Content selftest.json -Raw | ConvertFrom-Json
+          if ($report.ok -ne $true) { throw "the self-test failed: $($report.error)" }
+          if ($report.pdf_bytes -lt 5000) { throw "the self-test wrote no PDF report" }
+          if ($process.ExitCode -ne 0) { throw "the self-test exited with $($process.ExitCode)" }
       - name: Report the exe size
         run: |
           $size = (Get-Item dist\BodyDots.exe).Length / 1MB
@@ -82,16 +90,28 @@ jobs:
           draft: false
           prerelease: false
           body: |
-            Body Dots ${{ github.ref_name }} for Windows.
+            **Body Dots ${{ github.ref_name }}** — قياسات وتقرير PDF، بالعربي.
 
-            Download BodyDots.exe below and double-click it. No GitHub account is needed,
-            and there is nothing to set up: the camera starts and every person in front
-            of the laptop is drawn as dots joined by bones on a dark background.
+            نزّل `BodyDots.exe` من تحت ودوس عليه مرتين. مفيش حساب جيت هاب ومفيش أي إعداد: الكاميرا بتفتح، وأي حد قدام اللاب بيظهر كنقط متوصلة بخطوط.
 
-            The window says in Arabic whether a person is in frame and how many there are.
-            Esc quits, h hides the on-screen text.
+            ### المفاتيح
 
-            The exe is not code-signed, so Windows SmartScreen may warn on the first run:
-            click More info, then Run anyway.
+            | المفتاح | الوظيفة |
+            |---|---|
+            | `Esc` / `q` | خروج |
+            | `h` | إخفاء / إظهار الكلام اللي على الشاشة |
+            | `c` | معايرة الطول (مرة واحدة) |
+            | `w` | الوزن (مكتوب بإيدك، الكاميرا مبيتقيسش الوزن) |
+            | `m` | قياس + تقرير PDF |
+            | `s` | قراءة من الجنب (زاوية الراس والرقبة) |
+            | `o` | يفتح آخر تقرير |
+
+            ### مهم
+
+            البرنامج **مش جهاز طبي ومش بيشخّص**، ومفيش فيه نسبة مرض ولا نسبة خطر ولا نسبة دهون. الأرقام من صورة كاميرا ويب وفيها نسبة خطأ، والطول لوحده تقديري بزيادة أو نقص حوالي 3 سم. لو رقم طلع برا المدى بشكل واضح أو معاه ألم، اعرض التقرير على دكتور.
+
+            الملف مش موقّع رقميًا، فـ Windows SmartScreen ممكن يقول "Windows protected your PC": دوس **More info** وبعدها **Run anyway**. بصمة الملف (SHA-256) مكتوبة في صفحة المستودع وفي تفاصيل الملف تحت.
+
+            Body Dots ${{ github.ref_name }} for Windows: full-body pose tracking drawn as dots and bones, plus measurements (height from a one-time calibration, typed weight, BMI, shoulder and trunk tilt, leg length difference, knee angle, body shape from the silhouette), each shown with its published range and source, and an Arabic PDF report. It is not a medical device and does not diagnose anything.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
