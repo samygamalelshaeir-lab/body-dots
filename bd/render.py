@@ -229,11 +229,115 @@ class Renderer:
         span = math.hypot((left[0] - right[0]) * width, (left[1] - right[1]) * height)
         return max(6, min(int(span * 0.62), int(height * 0.10)))
 
+    def _picture_base(self, picture, width: int, height: int) -> np.ndarray:
+        """The camera picture, dimmed, so the dots and bones read on top of it.
+
+        Only used when the person asks for it: the app's own promise is that
+        the camera picture is not shown unless it is wanted.
+        """
+        if picture.shape[1] != width or picture.shape[0] != height:
+            picture = cv2.resize(picture, (width, height), interpolation=cv2.INTER_AREA)
+        frame = (picture.astype(np.float32) * 0.42).astype(np.uint8)
+        return frame
+
+    # -- angles on the body ------------------------------------------------
+    def _label(self, frame, text: str, x: float, y: float, colour) -> None:
+        """A small dark pill behind a number, so it reads over a busy picture."""
+        w, h = self.text.measure(text, self.small_size)
+        x, y = int(x), int(y)
+        cv2.rectangle(frame, (x - 5, y - 4), (x + w + 5, y + h + 4),
+                      shade(PANEL, 0.9), -1, cv2.LINE_AA)
+        self.text.draw(frame, text, (x, y), color=colour, anchor="lt", size=self.small_size)
+
+    def draw_angles(self, frame, state, width: int, height: int) -> None:
+        """Knee angles and the two posture lines, drawn on the body itself.
+
+        The numbers are computed here, live, from the same landmarks the
+        skeleton uses, so what is on screen matches what the report measures.
+        """
+        if not getattr(self, "show_angles", True):
+            return
+        tracks = getattr(state, "persons", None) or []
+        if not tracks:
+            return
+        track = tracks[0]
+        points = track.landmarks
+        if len(points) < 29:
+            return
+        min_vis = float(self.settings.get("visibility_min", 0.35))
+
+        def px(index):
+            x, y, v = points[index]
+            return (x * width, y * height), v
+
+        def angle(a, b, c) -> float:
+            (ax, ay), (bx, by), (cx, cy) = a, b, c
+            v1 = (ax - bx, ay - by)
+            v2 = (cx - bx, cy - by)
+            n1 = math.hypot(*v1)
+            n2 = math.hypot(*v2)
+            if n1 < 1e-6 or n2 < 1e-6:
+                return 0.0
+            cos = max(-1.0, min(1.0, (v1[0] * v2[0] + v1[1] * v2[1]) / (n1 * n2)))
+            return math.degrees(math.acos(cos))
+
+        (lhip, lv1), (rhip, rv1) = px(23), px(24)
+        hip_mid = ((lhip[0] + rhip[0]) / 2.0, (lhip[1] + rhip[1]) / 2.0)
+        (lxy, lv), (rxy, rv) = px(11), px(12)
+
+        for hip, knee, ankle in ((23, 25, 27), (24, 26, 28)):
+            (hxy, hv), (kxy, kv), (axy, av) = px(hip), px(knee), px(ankle)
+            if min(hv, kv, av) < min_vis:
+                continue
+            value = angle(hxy, kxy, axy)
+            self._angle_arc(frame, hxy, kxy, axy, shade(AMBER, 0.9))
+            # put the number outside the leg, away from the body's centre line
+            away = (kxy[0] - hip_mid[0], kxy[1] - hip_mid[1])
+            norm = math.hypot(*away) or 1.0
+            self._label(frame, f"{value:.0f}°",
+                        kxy[0] + away[0] / norm * 42 - 12,
+                        kxy[1] + away[1] / norm * 42 - 8,
+                        shade(AMBER, 0.95))
+
+        # the shoulder line, with a level reference, so a tilt is visible
+        if min(lv, rv) >= min_vis:
+            tilt = abs(math.degrees(math.atan2(rxy[1] - lxy[1], rxy[0] - lxy[0])))
+            if tilt > 90:                      # the line's other direction
+                tilt = 180 - tilt
+            level_y = int((lxy[1] + rxy[1]) / 2)
+            left_x, right_x = int(min(lxy[0], rxy[0])), int(max(lxy[0], rxy[0]))
+            for x in range(left_x, right_x, 14):
+                cv2.line(frame, (x, level_y), (min(x + 7, right_x), level_y),
+                         shade(BONE, 0.5), 1, cv2.LINE_AA)
+            self._label(frame, f"{tilt:.1f}°", right_x + 10, level_y - 12, shade(BONE, 0.85))
+
+        # trunk lean: hip centre to shoulder centre, against vertical
+        if min(lv1, rv1, lv, rv) >= min_vis:
+            shoulder_mid = ((lxy[0] + rxy[0]) / 2.0, (lxy[1] + rxy[1]) / 2.0)
+            lean = abs(math.degrees(math.atan2(shoulder_mid[0] - hip_mid[0],
+                                               hip_mid[1] - shoulder_mid[1])))
+            self._label(frame, f"{lean:.1f}°",
+                        max(shoulder_mid[0], hip_mid[0]) + 16,
+                        (shoulder_mid[1] + hip_mid[1]) / 2 - 8, shade(BONE, 0.7))
+
+    def _angle_arc(self, frame, a, b, c, colour) -> None:
+        """The smaller arc at the joint, from one limb to the other."""
+        start = math.degrees(math.atan2(a[1] - b[1], a[0] - b[0]))
+        end = math.degrees(math.atan2(c[1] - b[1], c[0] - b[0]))
+        sweep = (end - start + 540.0) % 360.0 - 180.0
+        radius = 26
+        cv2.ellipse(frame, (int(b[0]), int(b[1])), (radius, radius), 0,
+                    start, start + sweep, colour, 2, cv2.LINE_AA)
+
     # -- frame -------------------------------------------------------------
     def draw(self, state, size: tuple[int, int], fps: float = 0.0,
-             resolution: tuple[int, int] | None = None, source: str = "") -> np.ndarray:
+             resolution: tuple[int, int] | None = None, source: str = "",
+             picture=None) -> np.ndarray:
         width, height = int(size[0]), int(size[1])
-        frame = self._background(width, height).copy()
+        if picture is not None:
+            frame = self._picture_base(picture, width, height)
+        else:
+            frame = self._background(width, height).copy()
 
         for track in state.persons:
             self.draw_person(frame, track, width, height)
@@ -253,6 +357,8 @@ class Renderer:
         security = getattr(self, "security", None)
         if security is not None and getattr(security, "active", False):
             self.security_panel(frame, width, height, security)
+        if state is not None:
+            self.draw_angles(frame, state, width, height)
         if self.hud:
             self._draw_hud(frame, state, width, height, fps, resolution, source)
             self._draw_measurement(frame, width, height)

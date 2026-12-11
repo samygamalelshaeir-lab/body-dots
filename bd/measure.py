@@ -62,6 +62,11 @@ class Metric:
     method: str = ""
     note: str = ""
     decimals: int = 1
+    confidence: str = ""      # how much to trust the number, in one short word
+
+    def __post_init__(self) -> None:
+        if not self.confidence:
+            self.confidence = default_confidence(self)
 
     def in_range(self) -> bool | None:
         if self.value is None or self.normal_low is None and self.normal_high is None:
@@ -86,6 +91,31 @@ class Metric:
 
     def source(self) -> tuple[str, str]:
         return SOURCES.get(self.source_key, ("", ""))
+
+
+#: the three honest levels a number can have, short enough for a column
+CONF_TYPED = "مكتوب"
+CONF_ESTIMATED = "تقديري"
+CONF_POSE = "من الوقفة"
+CONF_PICTURE = "من الصورة"
+
+CONFIDENCE_LEGEND = ("الثقة: مكتوب = انت كتبته بإيدك. تقديري = محسوب من الصورة، "
+                     "بزيادة أو نقص حوالي 3 سم. من الوقفة = بيتغير مع وضع جسمك ولازم "
+                     "تقف مستقيم. من الصورة = من حدود جسمك في الصورة، مش قياس جهاز.")
+
+
+#: what to keep in mind for every angle read from a webcam
+ANGLE_NOTE = ("الكاميرا فيها خطأ حوالي درجتين في الزوايا، فلو الرقم قريب من حد المدى "
+              "متعتمدش عليه لوحده.")
+
+
+def default_confidence(metric) -> str:
+    """Which of the three levels this number belongs to, from what it is."""
+    if metric.unit == "درجة":
+        return CONF_POSE
+    if metric.key in ("height", "leg_length_diff"):
+        return CONF_ESTIMATED
+    return CONF_PICTURE
 
 
 SHAPE_NO_RANGE = "مفيش مدى منشور"
@@ -124,19 +154,30 @@ def angle_at(a, b, c) -> float:
 
 
 def tilt_from_horizontal(a, b) -> float:
-    """How far the line a-b leans away from horizontal, in degrees."""
+    """How far the line a-b leans away from horizontal, in degrees.
+
+    A line has no direction, so the answer is always the acute angle: without
+    this, a shoulder line drawn right-to-left reads as 167 degrees instead of
+    13, and a level pair of shoulders gets flagged as badly tilted.
+    """
     dx, dy = b[0] - a[0], b[1] - a[1]
     if abs(dx) < 1e-9 and abs(dy) < 1e-9:
         return 0.0
-    return abs(math.degrees(math.atan2(dy, dx)))
+    angle = abs(math.degrees(math.atan2(dy, dx)))
+    return 180.0 - angle if angle > 90.0 else angle
 
 
 def tilt_from_vertical(a, b) -> float:
-    """How far the line a-b leans away from vertical, in degrees."""
+    """How far the line a-b leans away from vertical, in degrees.
+
+    The acute angle again: 0 is upright, 90 is flat, and it never reads past 90.
+    """
     dx, dy = b[0] - a[0], b[1] - a[1]
     if abs(dx) < 1e-9 and abs(dy) < 1e-9:
         return 0.0
-    return abs(90.0 - abs(math.degrees(math.atan2(dy, dx))))
+    angle = abs(math.degrees(math.atan2(dy, dx)))
+    from_vertical = abs(90.0 - angle)
+    return 180.0 - from_vertical if from_vertical > 90.0 else from_vertical
 
 
 def visible(person, index: int) -> bool:
@@ -396,7 +437,8 @@ def measure(person, frame_size: tuple[int, int], profile: dict | None = None,
             normal_low=None, normal_high=20.0, normal_text="حتى 20 مم (المتوسط 5 مم)",
             source_key="leg_length", decimals=0,
             method="فرق ارتفاع الكاحلين في الصورة، محوّل من البكسل بمعايرة الطول.",
-            note="القياس من صورة مش أشعة، فخُد الرقم كمؤشر مش كتشخيص.",
+            note=("القياس من صورة مش أشعة، فخُد الرقم كمؤشر مش كتشخيص. ولو رجل قدام "
+                  "التانية الرقم يطلع أكبر من حقيقته."),
         ))
     else:
         result.metrics.append(Metric(

@@ -17,6 +17,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
 from .assets import asset_path
+from . import measure
 from .measure import Measurement, bmi_category as _bmi_category
 from .render import FONT_NAME
 
@@ -99,7 +100,7 @@ class _Writer:
         Each cell is wrapped inside its own column and drawn from the column's
         right edge, so nothing spills into the next column or off the page.
         """
-        widths = [0.30, 0.17, 0.31, 0.22]
+        widths = [0.25, 0.15, 0.27, 0.17, 0.16]
         total = PAGE_W - 2 * MARGIN
         columns = []
         right = PAGE_W - MARGIN
@@ -171,20 +172,35 @@ def build_report(measurement: Measurement, out_path: str | Path,
                     size=11, gap=8)
     writer.space(4)
     writer.line("القياسات", size=14, gap=8, bold=True)
-    writer.table_row(["القياس", "القيمة", "المدى المنشور", "الحالة"], bold=True)
+    writer.table_row(["القياس", "القيمة", "المدى المنشور", "الحالة", "الثقة"], bold=True)
     writer.rule()
     for metric in measurement.metrics:
+        if metric.key == "bmi":
+            continue                      # it is already in the summary above
         verdict = metric.in_range()
         colour = (0.1, 0.1, 0.12) if verdict is None else ((0.1, 0.45, 0.2) if verdict
                                                           else (0.65, 0.2, 0.1))
         writer.table_row([metric.name, metric.value_text(), metric.normal_text or "-",
-                          metric.status_ar()], colour=colour)
+                          metric.status_ar(), metric.confidence or "-"], colour=colour)
+    writer.line(measure.CONFIDENCE_LEGEND, size=8, gap=16, colour=(0.35, 0.35, 0.4))
     if measurement.shape_note:
         writer.line(f"الشكل العام من حدود الجسم: {measurement.shape_note}", size=10, gap=6)
     writer.space(8)
 
+    writer.line("لو رقم طلع برا المدى", size=14, gap=8, bold=True)
+    for note in (
+        "برا المدى معناه إن الرقم مختلف عن المدى المنشور، ومش معناه إن فيه مرض.",
+        "لو الرقم برا المدى بشكل واضح، أو معاه ألم أو إحساس بعدم الراحة، اعرض التقرير ده على دكتور أو أخصائي علاج طبيعي.",
+        "البرنامج مش بيشخّص ومش بيقول نسبة خطر، وبيسيب القرار لحد مختص شافك.",
+    ):
+        writer.line(note, size=10, gap=7)
+    writer.space(8)
     methods = [m for m in measurement.metrics if m.method]
     if methods:
+        # page two starts here: the numbers and the table stay on page one, the
+        # method of every number and the notes share the pages after it, so no
+        # sheet is left mostly empty
+        writer.new_page()
         writer.line("إزاي اتقاست كل حاجة", size=14, gap=8, bold=True)
         # one line per method, with the measurements that use it, so four
         # silhouette rows do not repeat the same sentence four times
@@ -209,8 +225,9 @@ def build_report(measurement: Measurement, out_path: str | Path,
             sources[name] = url
     # the sources and the notes get a page of their own, so neither page is a
     # half-empty sheet
-    writer.new_page()
+    writer.space(6)
     writer.line("ملاحظات مهمة", size=14, gap=8, bold=True)
+    writer.line(measure.ANGLE_NOTE, size=9, gap=6, colour=(0.35, 0.35, 0.4))
     for note in (
         "الأرقام محسوبة من صورة كاميرا ويب، ففيها نسبة خطأ. الطول وحده تقديري، بزيادة أو نقص حوالي 3 سم.",
         "الوزن مكتوب بإيدك، والكاميرا مش بتقيسه. والشكل من حدود الجسم مش نسبة دهون.",
@@ -232,15 +249,23 @@ def build_report(measurement: Measurement, out_path: str | Path,
                 "خانة المدى أو في الملاحظة.", size=10, gap=8)
     writer.space(6)
 
-    writer.line("لو رقم طلع برا المدى", size=14, gap=8, bold=True)
-    for note in (
-        "برا المدى معناه إن الرقم مختلف عن المدى المنشور، ومش معناه إن فيه مرض.",
-        "لو الرقم برا المدى بشكل واضح، أو معاه ألم أو إحساس بعدم الراحة، اعرض التقرير ده على دكتور أو أخصائي علاج طبيعي.",
-        "البرنامج مش بيشخّص ومش بيقول نسبة خطر، وبيسيب القرار لحد مختص شافك.",
-    ):
-        writer.line(note, size=10, gap=7)
-    writer.space(8)
 
+
+    writer.space(6)
+    writer.line("اللي محتاج جهاز تاني", size=14, gap=8, bold=True)
+    for line in (
+        "الوزن: محتاج ميزان. الكاميرا مش بتقيس وزن، والبرنامج بياخد الرقم اللي بتكتبه بإيدك.",
+        "محيط الصدر أو الوسط بالسنتيمتر: محتاج كاميرا عمق أو كاميرتين. كاميرا واحدة "
+        "بتديك العرض في الصورة، مش المحيط الحقيقي حوالين الجسم.",
+        "وضع الراس لقدام بدقة: محتاج صورة من الجنب (دوس s). من قدام لوحدها الزاوية دي "
+        "مش بتتقاس.",
+        "الطول من غير معايرة: محتاج حاجة بارتفاع معروف على مسافة معروفة، أو كاميرا عمق. "
+        "من غير كده الطول تقديري.",
+        "معدل التنفس أو النبض: مش من كاميرا ويب عادية.",
+    ):
+        writer.line(line, size=9, gap=6, colour=(0.25, 0.25, 0.3))
+
+    writer.new_page()
     writer.line("أسئلة بتتكرر", size=14, gap=8, bold=True)
     for question, answer in (
         ("ليه الطول تقديري ومش رقم مضبوط؟",

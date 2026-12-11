@@ -229,3 +229,15 @@ def test_a_side_reading_is_merged_into_a_front_report_only_once():
     keys_after = [metric.key for metric in front.metrics]
     assert keys_after.count("cva") == 1, f"the side reading must appear once: {keys_after}"
     assert keys_after[:len(keys_before)] == keys_before, "the front rows must keep their order"
+
+
+def test_a_line_reads_the_same_whichever_way_it_was_drawn():
+    """A shoulder line from right to left is not a 167 degree tilt."""
+    from bd.measure import tilt_from_horizontal, tilt_from_vertical
+    left_to_right = tilt_from_horizontal((0, 0), (100, 23))       # ~13 degrees
+    right_to_left = tilt_from_horizontal((100, 23), (0, 0))       # same line
+    assert abs(left_to_right - 12.95) < 0.1, left_to_right
+    assert abs(right_to_left - left_to_right) < 1e-6, (left_to_right, right_to_left)
+    assert tilt_from_horizontal((0, 0), (100, 0)) == 0.0
+    assert abs(tilt_from_vertical((0, 100), (0, 0))) < 1e-6
+    assert abs(tilt_from_vertical((0, 100), (20, 0)) - 11.31) < 0.1

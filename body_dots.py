@@ -348,6 +348,8 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
     last_frame_at = 0.0
     input_mode = ""
     typed = ""
+    picture_mode = False        # the camera picture under the skeleton, on demand
+    renderer.show_angles = True
     notice_text = ""
     notice_until = 0.0
     measurement = None
@@ -592,7 +594,9 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
             renderer.prompt_value = ""
         renderer.measurement = measurement
 
-        canvas = renderer.draw(state, (width, height), fps, (width, height), detector.last_pass)
+        canvas = renderer.draw(state, (width, height), fps, (width, height),
+                               detector.last_pass,
+                               picture=frame if picture_mode else None)
         cv2.imshow(window, canvas)
 
         key = cv2.waitKey(1) & 0xFF
@@ -631,6 +635,13 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
                 tell(f"وضع الأمان شغال. افتح من تليفونك على نفس الواي فاي: {security.url()}", 12)
             else:
                 tell("وضع الأمان اتوقف.", 4)
+        elif key == ord("b"):
+            picture_mode = not picture_mode
+            tell("صورة الكاميرا تحت النقط. دوس b تاني ترجع للخلفية الغامقة." if picture_mode
+                 else "رجعت للخلفية الغامقة.", 5)
+        elif key == ord("a"):
+            renderer.show_angles = not renderer.show_angles
+            tell("الزوايا على الجسم ظاهرة." if renderer.show_angles else "الزوايا اتخفت.", 4)
         elif key == ord("o"):
             if report_path and report_path.exists():
                 if not open_file(report_path):
