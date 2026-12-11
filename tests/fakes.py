@@ -22,6 +22,37 @@ from bd.pose import Person  # noqa: E402
 WIDTH, HEIGHT = 1280, 720
 
 
+def _stand_in_for_mediapipe():
+    """Let the tests run on a machine that has no MediaPipe installed.
+
+    The model itself is replaced by the stub landmarkers in the tests; all the
+    app needs from MediaPipe here is the Image wrapper. When the real package is
+    present it is used unchanged, so a local run still exercises it.
+    """
+    try:
+        import mediapipe  # noqa: F401
+        return
+    except Exception:
+        pass
+
+    module = types.ModuleType("mediapipe")
+
+    class Image:
+        def __init__(self, image_format=None, data=None):
+            self.image_format = image_format
+            self.data = data
+
+    class ImageFormat:
+        SRGB = 1
+
+    module.Image = Image
+    module.ImageFormat = ImageFormat
+    sys.modules["mediapipe"] = module
+
+
+_stand_in_for_mediapipe()
+
+
 def body(centre=(0.5, 0.5), height=0.6, visibility=0.9, missing=()):
     """A believable standing body: 33 points, laid out like MediaPipe's."""
     cx, cy = centre
