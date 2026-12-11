@@ -1,0 +1,261 @@
+"""What the window shows: a dark canvas with the people drawn as dots and bones.
+
+The camera picture itself is never shown. Each person becomes a skeleton of
+joints joined by bones, brighter where the model is sure of a joint and dimmer
+where a joint is hidden behind something, so a body behind a sofa reads as
+"there, but partly hidden" instead of a wrong guess.
+
+All Arabic labels are drawn through bd/text.py, because OpenCV cannot draw
+Arabic.
+"""
+
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+from .assets import asset_path
+from .config import DEFAULTS
+from .pose import BIG_JOINTS, POSE_CONNECTIONS, SMALL_JOINTS
+from .text import ArabicText
+
+BACKGROUND = (13, 15, 19)
+GRID = (24, 27, 33)
+BONE = (120, 220, 140)
+JOINT = (242, 248, 244)
+AMBER = (60, 190, 255)
+RED = (95, 95, 235)
+TEXT = (238, 242, 246)
+DIM = (135, 145, 158)
+PANEL = (14, 16, 20)
+
+FONT_NAME = "NotoNaskhArabic-Regular.ttf"
+
+#: the Arabic the window shows
+LABEL_PERSON_IN = "فيه شخص في الكادر"
+LABEL_NOBODY = "مفيش حد في الكادر"
+LABEL_COUNT = "الأشخاص: {count}"
+LABEL_LAST_KNOWN = "آخر نقطة معروفة"
+LABEL_WAITING = "استنى حد يقف قدام الكاميرا"
+LABEL_HINT = "Esc للخروج   •   h لإخفاء الشاشة"
+LABEL_PERSON = "شخص {number}"
+
+
+def shade(color: tuple[int, int, int], factor: float) -> tuple[int, int, int]:
+    """Dim a colour towards the background."""
+    factor = max(0.0, min(1.0, float(factor)))
+    return tuple(int(max(0, min(255, channel * factor))) for channel in color)
+
+
+def blend(a: tuple[int, int, int], b: tuple[int, int, int], t: float) -> tuple[int, int, int]:
+    t = max(0.0, min(1.0, float(t)))
+    return tuple(int(round(a[index] * (1.0 - t) + b[index] * t)) for index in range(3))
+
+
+class Renderer:
+    def __init__(self, settings: dict | None = None, text: ArabicText | None = None) -> None:
+        self.settings = settings or DEFAULTS
+        self.text = text or ArabicText(asset_path(FONT_NAME), int(self.settings["font_size"]))
+        self.title_size = int(self.settings.get("title_font_size", 30))
+        self.body_size = int(self.settings.get("font_size", 26))
+        self.small_size = max(12, int(self.settings.get("font_size", 26) * 0.72))
+        self._backgrounds: dict[tuple[int, int], np.ndarray] = {}
+        self.hud = bool(self.settings.get("hud", True))
+
+    # -- background --------------------------------------------------------
+    def _background(self, width: int, height: int) -> np.ndarray:
+        key = (width, height)
+        cached = self._backgrounds.get(key)
+        if cached is not None:
+            return cached
+
+        canvas = np.zeros((height, width, 3), dtype=np.float32)
+        for channel in range(3):
+            canvas[:, :, channel] = BACKGROUND[channel]
+        # a soft glow in the middle, so the skeleton has something to sit on
+        ys = np.linspace(-1.0, 1.0, height, dtype=np.float32)[:, None]
+        xs = np.linspace(-1.0, 1.0, width, dtype=np.float32)[None, :]
+        glow = np.clip(1.0 - (xs ** 2 + (ys * 1.15) ** 2), 0.0, 1.0) ** 1.6
+        for channel in range(3):
+            canvas[:, :, channel] += glow * (10 + 4 * channel)
+        # a faint grid, so distance and position are readable
+        step = max(48, min(width, height) // 9)
+        for x in range(step, width, step):
+            canvas[:, x:x + 1, :] += 5.0
+        for y in range(step, height, step):
+            canvas[y:y + 1, :, :] += 5.0
+        # corners fall away
+        vignette = np.clip(1.25 - 0.45 * (xs ** 2 + ys ** 2), 0.0, 1.0)[:, :, None]
+        canvas *= vignette
+
+        background = np.clip(canvas, 0, 255).astype(np.uint8)
+        if len(self._backgrounds) > 3:
+            self._backgrounds.clear()
+        self._backgrounds[key] = background
+        return background
+
+    # -- pieces ------------------------------------------------------------
+    def _panel(self, frame, x: int, y: int, width: int, height: int,
+               color=PANEL, alpha: float = 0.72) -> None:
+        top, left = max(0, int(y)), max(0, int(x))
+        bottom = min(frame.shape[0], int(y + height))
+        right = min(frame.shape[1], int(x + width))
+        if bottom <= top or right <= left:
+            return
+        region = frame[top:bottom, left:right]
+        patch = np.empty_like(region)
+        patch[:] = color
+        cv2.addWeighted(region, 1.0 - alpha, patch, alpha, 0, region)
+
+    def _dot(self, frame, x: int, y: int, radius: int, color, thickness: int = -1) -> None:
+        cv2.circle(frame, (int(x), int(y)), int(radius), color, thickness, cv2.LINE_AA)
+
+    def _latin(self, frame, text: str, xy: tuple[int, int], scale: float = 0.5,
+               color=DIM, thickness: int = 1, anchor: str = "lt") -> None:
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        (width, height), baseline = cv2.getTextSize(text, font, scale, thickness)
+        x, y = xy
+        if anchor[0] == "r":
+            x -= width
+        elif anchor[0] == "c":
+            x -= width // 2
+        if anchor[1] == "b":
+            y -= height + baseline
+        elif anchor[1] == "c":
+            y += height // 2
+        cv2.putText(frame, text, (int(x), int(y)), font, scale, color, thickness, cv2.LINE_AA)
+
+    # -- skeleton ----------------------------------------------------------
+    def draw_person(self, frame, track, width: int, height: int) -> None:
+        visibility_min = float(self.settings["visibility_min"])
+        visibility_strong = float(self.settings["visibility_strong"])
+        base = AMBER if track.held else BONE
+        joint_base = AMBER if track.held else JOINT
+
+        def strength(visibility: float) -> float:
+            span = max(1e-6, visibility_strong - visibility_min)
+            fade = (visibility - visibility_min) / span
+            return max(0.0, min(1.0, fade)) * float(track.alpha)
+
+        points = [(point[0] * width, point[1] * height, point[2]) for point in track.landmarks]
+
+        for start, end in POSE_CONNECTIONS:
+            if start >= len(points) or end >= len(points):
+                continue
+            ax, ay, av = points[start]
+            bx, by, bv = points[end]
+            if av < visibility_min or bv < visibility_min:
+                continue
+            weight = min(strength(av), strength(bv))
+            if weight <= 0.02:
+                continue
+            torso = start in (11, 12, 23, 24) and end in (11, 12, 23, 24)
+            cv2.line(frame, (int(ax), int(ay)), (int(bx), int(by)),
+                     shade(base, 0.25 + 0.75 * weight), 4 if torso else 2, cv2.LINE_AA)
+
+        for index, (x, y, visibility) in enumerate(points):
+            if visibility < visibility_min:
+                continue
+            weight = strength(visibility)
+            if weight <= 0.02:
+                continue
+            radius = 5 if index in BIG_JOINTS else (2 if index in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10) else 3)
+            self._dot(frame, x, y, radius + 1, shade(PANEL, 0.6), -1)
+            self._dot(frame, x, y, radius, shade(joint_base, 0.3 + 0.7 * weight), -1)
+
+        # a thin circle for the head, sized from the shoulders
+        nose = points[0]
+        left_shoulder, right_shoulder = points[11], points[12]
+        if nose[2] >= visibility_min and left_shoulder[2] >= visibility_min and right_shoulder[2] >= visibility_min:
+            span = ((left_shoulder[0] - right_shoulder[0]) ** 2
+                    + (left_shoulder[1] - right_shoulder[1]) ** 2) ** 0.5
+            radius = max(6, min(int(span * 0.62), int(height * 0.10)))
+            weight = min(strength(nose[2]), strength(left_shoulder[2]))
+            self._dot(frame, nose[0], nose[1], radius, shade(base, 0.2 + 0.5 * weight), 1)
+
+    # -- frame -------------------------------------------------------------
+    def draw(self, state, size: tuple[int, int], fps: float = 0.0,
+             resolution: tuple[int, int] | None = None, source: str = "") -> np.ndarray:
+        width, height = int(size[0]), int(size[1])
+        frame = self._background(width, height).copy()
+
+        for track in state.persons:
+            self.draw_person(frame, track, width, height)
+
+        border = BONE if state.in_frame else shade(RED, 0.75)
+        if state.held_count and not state.count:
+            border = AMBER
+        cv2.rectangle(frame, (0, 0), (width - 1, height - 1), border, 3)
+
+        if self.hud:
+            self._draw_hud(frame, state, width, height, fps, resolution, source)
+        return frame
+
+    def _draw_hud(self, frame, state, width: int, height: int, fps: float,
+                  resolution, source: str) -> None:
+        # status pill, top left
+        if state.in_frame:
+            label = LABEL_PERSON_IN
+            colour = BONE
+        elif state.held_count:
+            label = LABEL_LAST_KNOWN
+            colour = AMBER
+        else:
+            label = LABEL_NOBODY
+            colour = RED
+
+        text_width, text_height = self.text.measure(label, self.title_size)
+        panel_width = text_width + 54
+        panel_height = text_height + 26
+        self._panel(frame, 16, 16, panel_width, panel_height, alpha=0.78)
+        self._dot(frame, 16 + 22, 16 + panel_height // 2, 7, colour, -1)
+        self.text.draw(frame, label, (16 + 40, 16 + panel_height // 2), TEXT,
+                       anchor="lc", size=self.title_size)
+
+        # second line: how many people, or a nudge when the frame is empty
+        if state.count > 1:
+            detail = LABEL_COUNT.format(count=state.count)
+        elif state.count == 1:
+            detail = ""
+        elif state.held_count:
+            detail = LABEL_LAST_KNOWN
+        else:
+            detail = LABEL_WAITING
+        if detail:
+            detail_width, _ = self.text.measure(detail, self.small_size)
+            detail_top = 16 + panel_height + 10
+            self._panel(frame, 16, detail_top, detail_width + 24, 34, alpha=0.6)
+            self.text.draw(frame, detail, (28, detail_top + 17), DIM,
+                           anchor="lc", size=self.small_size)
+
+        # top right: fps and the camera size
+        if self.settings.get("show_fps", True):
+            self._latin(frame, f"{fps:4.1f} fps", (width - 16, 16), 0.52, DIM, 1, "rt")
+        if resolution:
+            self._latin(frame, f"{resolution[0]}x{resolution[1]}", (width - 16, 40), 0.45,
+                        shade(DIM, 0.8), 1, "rt")
+
+        # name each person when there is more than one
+        if state.count > 1:
+            for track in state.persons:
+                if track.held:
+                    continue
+                top = track.top_point()
+                x, y = int(top[0] * width), int(top[1] * height)
+                # keep the label clear of the status panel in the corner
+                y = max(y, 16 + panel_height + 52)
+                x = max(20, min(width - 20, x))
+                if 0 <= x <= width and 0 <= y <= height:
+                    self.text.draw(frame, LABEL_PERSON.format(number=track.person_id),
+                                   (x, max(18, y - 14)), shade(TEXT, 0.85),
+                                   anchor="cb", size=self.small_size)
+
+        # bottom hint
+        hint_width, _ = self.text.measure(LABEL_HINT, self.small_size)
+        self._panel(frame, 16, height - 46, hint_width + 24, 32, alpha=0.55)
+        self.text.draw(frame, LABEL_HINT, (28, height - 30), DIM, anchor="lc",
+                       size=self.small_size)
+
+        if source:
+            self._latin(frame, source, (width - 16, height - 16), 0.42,
+                        shade(DIM, 0.75), 1, "rb")

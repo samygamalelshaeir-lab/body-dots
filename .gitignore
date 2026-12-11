@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+body_dots.log
+body_dots_config.json
+demo/*.mp4

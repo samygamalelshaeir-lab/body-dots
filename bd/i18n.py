@@ -1,0 +1,74 @@
+"""Console and log messages, in Arabic and English.
+
+The window itself is Arabic (see bd/render.py). These strings are for the
+console, the log file and error dialogs, where a Windows terminal may not draw
+Arabic, so both languages are always available.
+"""
+
+from __future__ import annotations
+
+MESSAGES: dict[str, dict[str, str]] = {
+    "started": {
+        "ar": "بدأنا. الكاميرا شغالة، وأي حد يقف قدام اللاب هيظهر على الشاشة كنقط.",
+        "en": "Started. The camera is running; anyone in front of the laptop shows up as dots.",
+    },
+    "quit": {
+        "ar": "سلام.",
+        "en": "Bye.",
+    },
+    "camera_error": {
+        "ar": "مش لاقي الكاميرا (رقم {index}). اتأكد إنها موصولة ومش مستخدمة في برنامج تاني.",
+        "en": "No camera found at index {index}. Check that it is plugged in and not in use by another app.",
+    },
+    "camera_busy": {
+        "ar": "الكاميرا مفتوحة بس مش بترسل صورة. اقفل زوم أو أي تاب بيستخدم الكاميرا وجرب تاني.",
+        "en": "The camera opened but is not sending frames. Close Zoom or any browser tab using the camera and try again.",
+    },
+    "camera_size": {
+        "ar": "حجم صورة الكاميرا: {width}x{height}",
+        "en": "Camera frame size: {width}x{height}",
+    },
+    "missing_dependency": {
+        "ar": "ناقص مكتبة: {module}. شغّل: pip install -r requirements.txt",
+        "en": "Missing package: {module}. Run: pip install -r requirements.txt",
+    },
+    "missing_model": {
+        "ar": "ملف الموديل مش موجود: {path}",
+        "en": "The pose model file is missing: {path}",
+    },
+    "missing_font": {
+        "ar": "ملف الخط العربي مش موجود: {path}",
+        "en": "The Arabic font file is missing: {path}",
+    },
+    "config_note": {
+        "ar": "{note}",
+        "en": "{note}",
+    },
+    "hotkey_fallback": {
+        "ar": "مفتاح Esc هيشتغل جوه نافذة الكاميرا بس (مقدرتش أعمل اختصار عام).",
+        "en": "Esc works inside the camera window only (the global shortcut was not available).",
+    },
+    "self_test_ok": {
+        "ar": "الفحص الذاتي نجح: الموديل والخط شغالين، و{count} شخص اتلقى في الصورة.",
+        "en": "Self-test passed: model and font loaded, {count} person(s) found in the test image.",
+    },
+}
+
+
+def msg(lang: str, key: str, **kwargs) -> str:
+    """One language. Falls back to English for an unknown language."""
+    table = MESSAGES.get(key, {})
+    text = table.get(lang) or table.get("en") or key
+    try:
+        return text.format(**kwargs)
+    except (KeyError, IndexError):
+        return text
+
+
+def bilingual(key: str, **kwargs) -> str:
+    """Both languages, Arabic first, for the console and the log."""
+    ar = msg("ar", key, **kwargs)
+    en = msg("en", key, **kwargs)
+    if ar == en:
+        return en
+    return f"{ar}\n{en}"

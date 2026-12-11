@@ -1,0 +1,12 @@
+# MediaPipe brings OpenCV (cv2) and numpy with it, so they are not listed here.
+# 0.10.21 is the newest version that still has the pose API this app uses.
+mediapipe==0.10.21
+# Arabic on screen: OpenCV cannot draw Arabic, so the labels are drawn with
+# Pillow, and the letters are joined/ordered by these two when Pillow is built
+# without Raqm.
+pillow
+arabic-reshaper
+python-bidi
+# Optional: makes Esc work even when another window has focus. The app runs
+# without it, and says so in the log.
+keyboard

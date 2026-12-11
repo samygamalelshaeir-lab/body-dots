@@ -1,0 +1,7 @@
+# Test-only dependencies. The tests run the real app loop with a scripted
+# camera and a scripted model, so they need OpenCV and Pillow but not MediaPipe.
+opencv-python-headless
+numpy
+pillow
+arabic-reshaper
+python-bidi
