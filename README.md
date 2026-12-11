@@ -127,6 +127,35 @@ Get-FileHash .\BodyDots.exe -Algorithm SHA256
 
 ---
 
+## وضع الأمان (مفتاح `t`)
+
+دوس `t` والكاميرا تفضل شغالة، وأول ما حد يبان في الكادر بيتحفظ مقطع بيبدأ من قبله
+بحوالي 5 ثواني (من بافر دائري في الذاكرة) وبيكمل لحد ما يمشي، وبعده بكام ثانية. لو فضل
+واقف مدة طويلة، المقطع بيتقفل عند 3 دقايق وبيبدأ واحد جديد بدل ملف ضخم واحد.
+
+- المقاطع بتتحفظ في فولدر `clips` جنب البرنامج، واسمها بالتاريخ والوقت.
+- بيتحفظ آخر 7 أيام (تقدر تغيّرها من `retention_days`)، وأي حاجة أقدم بتتمسح لوحدها.
+- البانل في النافذة بيقول: الكاميرا شغالة ولا لأ، آخر حدث، عدد المقاطع وحجمها على
+  الديسك، وصور صغيرة لآخر الأحداث.
+- **الإشعار على التليفون**: البرنامج بيبعت رسالة تليجرام فيها صورة اللحظة وسطر بالوقت
+  واسم الكاميرا. محتاج توكن البوت و chat id في الإعدادات (`security.telegram_token`
+  و `security.telegram_chat_id`) أو في متغيرين بيئة `BODYDOTS_TELEGRAM_TOKEN` و
+  `BODYDOTS_TELEGRAM_CHAT`. من غيرهم البرنامج بيسجّل المقاطع عادي وبس مش بيبعت.
+  رسالة واحدة لكل زيارة، ورسالة تانية بس لو الشخص فضل واقف أكتر من 10 دقايق.
+  لو الإرسال فشل، المقطع بيكون اتحفظ خلاص: التسجيل هو الأصل والإشعار محاولة.
+- **صفحة على نفس الواي فاي**: البرنامج بيشغّل صفحة صغيرة على اللابتوب، والعنوان والـ QR
+  بيظهروا في البانل. افتحها من تليفونك على نفس الشبكة وبتتحدث لوحدها وبتوريك آخر
+  الأحداث بالصور والمقاطع. لو التليفون مش على نفس الشبكة الصفحة مش هتفتح، وده مكتوب
+  في الصفحة نفسها.
+
+**الحدود، بصراحة:** الكاميرا مش بتشوف من ورا حيطة ولا باب مقفول، وشخص متخبي تقريباً
+بالكامل ممكن يتفوّت. لو اللابتوب نام، المراقبة بتقف، والبرنامج بيحاول يمنع النوم وهو
+شغال وبيحذّرك لو مقدرش، ولو الكاميرا فصلت بيحاول يرجعها لوحده ويقولك لو مقدرش. حساس
+الحركة الحقيقي هاردوير منفصل لسه مش موجود، والبرنامج جاهز إن حدث منه يبدأ نفس المقطع
+ونفس الإشعار.
+
+---
+
 ## Code signing policy
 
 **بالعربي:** البرنامج مش موقّع رقميًا دلوقتي. المشروع قدّم طلب لـ SignPath Foundation
@@ -272,6 +301,13 @@ The exe is about 109 MB because the model is inside it.
 <https://github.com/samygamalelshaeir-lab/body-dots/releases/latest>. The exe is
 unsigned, so SmartScreen may warn, and Smart App Control on Windows 11 may block it
 outright. See the code signing policy above.
+
+**Security mode (key `t`):** the camera watches continuously, a clip is saved from about
+five seconds before someone appears until they leave, clips older than seven days are
+deleted, the window shows the state and the last events, and the phone gets a Telegram
+message with a snapshot when someone arrives. A small page on the local network shows
+the latest events and a QR code in the panel opens it. A camera cannot see through a
+wall or a closed door, and a sleeping laptop stops watching.
 
 **Contact:** open an issue on this repository, or reach me on GitHub at
 [@samygamalelshaeir-lab](https://github.com/samygamalelshaeir-lab). I am looking for
