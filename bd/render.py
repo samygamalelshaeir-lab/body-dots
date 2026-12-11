@@ -203,6 +203,34 @@ class Renderer:
             self._draw_notice(frame, width, height)
         return frame
 
+    def message_frame(self, text: str, width: int = 960, height: int = 420,
+                      colour=TEXT) -> np.ndarray:
+        """A whole frame of Arabic text, for when there is nothing else to show."""
+        frame = self._background(width, height).copy()
+        cv2.rectangle(frame, (0, 0), (width - 1, height - 1), shade(RED, 0.8), 3)
+        lines = self.wrap(text, self.title_size, width - 80)
+        top = height // 2 - (len(lines) * (self.title_size + 10)) // 2
+        for index, line in enumerate(lines):
+            self.text.draw(frame, line, (width // 2, top + index * (self.title_size + 10)),
+                           colour, anchor="mt", size=self.title_size)
+        return frame
+
+    def wrap(self, text: str, size: int, max_width: int) -> list[str]:
+        """Split Arabic into lines that fit, so nothing runs off the window."""
+        words = text.split()
+        lines, current = [], ""
+        for word in words:
+            trial = f"{current} {word}".strip()
+            if self.text.measure(trial, size)[0] <= max_width:
+                current = trial
+            else:
+                if current:
+                    lines.append(current)
+                current = word
+        if current:
+            lines.append(current)
+        return lines or [""]
+
     def _draw_measurement(self, frame, width: int, height: int) -> None:
         """A short panel with the last measurement, and the knee angles on the body."""
         measurement = self.measurement

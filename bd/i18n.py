@@ -56,6 +56,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "ar": "الكاميرا مش بتبعت صورة (الغطا مقفول؟). افتح الغطا أو اتأكد إن الكاميرا مش مغطاة.",
         "en": "The camera is sending black frames (lid closed?). Open the lid or uncover the camera.",
     },
+    "first_run": {
+        "ar": "أول مرة: دوس c واكتب طولك مرة واحدة، و w واكتب وزنك، وبعدين m وانت قدام الكاميرا هيطلعلك تقرير PDF.",
+        "en": "First time: press c and type your height once, w for your weight, then m in front of the camera to get a PDF report.",
+    },
     "camera_back": {
         "ar": "الكاميرا رجعت تشوف تاني.",
         "en": "The camera can see again.",

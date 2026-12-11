@@ -204,6 +204,24 @@ def open_camera(cv2, settings: dict):
     return capture, index
 
 
+def show_message(cv2, text: str, settings: dict, wait_ms: int = 0) -> None:
+    """Put an Arabic message on a real window.
+
+    The exe is built without a console, so a printed error would be invisible:
+    the user would see nothing at all and think the app is broken. From source
+    there is a console and a log, so this only opens a window in the built app.
+    """
+    if not getattr(sys, "frozen", False):
+        return
+    try:
+        renderer = build_renderer(settings)
+        canvas = renderer.message_frame(text)
+        cv2.imshow(str(settings.get("window_name", "Body Dots")), canvas)
+        cv2.waitKey(wait_ms)
+    except Exception:
+        log_line(f"could not show a message window: {text}")
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="See every person in front of the camera as dots and bones.")
     parser.add_argument("--config", help="path to an optional settings JSON file")
@@ -319,6 +337,9 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
     measurement = None
     report_path: Path | None = None
 
+    if not profile.get("height_cm"):
+        pass  # the first-run sentence is put on screen just below
+
     def tell(text: str, seconds: float = 5.0) -> None:
         nonlocal notice_text, notice_until
         notice_text, notice_until = text, time.time() + seconds
@@ -330,6 +351,9 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
             profile_module.save(profile, profile_path)
         except OSError as exc:
             tell(f"مقدرتش أحفظ الإعدادات: {exc}", 8)
+
+    if not profile.get("height_cm"):
+        tell(i18n.msg("ar", "first_run"), 14)
 
     def do_measure(width: int, height: int) -> None:
         nonlocal measurement, report_path
@@ -398,6 +422,7 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
         ok, frame = capture.read()
         if not ok:
             say(i18n.bilingual("camera_busy"))
+            show_message(cv2, i18n.msg("ar", "camera_busy"), settings, 3000)
             break
 
         if settings.get("mirror", True):
@@ -540,6 +565,7 @@ def main(argv=None) -> int:
         return 2
     except FileNotFoundError as exc:
         say(i18n.bilingual("missing_model", path=exc))
+        show_message(cv2, i18n.msg("ar", "missing_model", path=exc), settings)
         return 2
 
     profile, profile_file = profile_module.load(args.profile)
@@ -548,6 +574,7 @@ def main(argv=None) -> int:
     if capture is None:
         message = i18n.bilingual("camera_error", index=index)
         say(message)
+        show_message(cv2, i18n.msg("ar", "camera_error", index=index), settings)
         return 1
 
     stop_event = threading.Event()

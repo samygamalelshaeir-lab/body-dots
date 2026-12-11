@@ -71,9 +71,10 @@ class Metric:
         return True
 
     def status_ar(self) -> str:
+        """One word in the status column, or a dash when there is nothing to compare."""
         verdict = self.in_range()
         if verdict is None:
-            return "مفيش مدى منشور للمقارنة"
+            return "—"
         return "داخل المدى" if verdict else "برا المدى"
 
     def value_text(self) -> str:
@@ -266,7 +267,7 @@ def measure(person, frame_size: tuple[int, int], profile: dict | None = None) ->
     result.metrics.append(Metric(
         "arm_span_ratio", "طول الأطراف بالنسبة للطول",
         (arm_span_px / span_px) if (arms_out and span_px > 1) else None, "×",
-        normal_text="مفيش مدى منشور بنستخدمه", decimals=2,
+        normal_text="مفيش مدى منشور", decimals=2,
         method="المسافة بين الرسغين مقسومة على طول الجسم في الصورة.",
         note=("مد إيديك على الجنبين وانت واقف عشان الرقم ده يبقى له معنى."
               if not arms_out else "بيتأثر بوضع الإيدين، فخليه رقم للاستئناس بس."),
@@ -292,7 +293,7 @@ def measure(person, frame_size: tuple[int, int], profile: dict | None = None) ->
     if hip_width > 1:
         result.metrics.append(Metric(
             "shoulder_hip_ratio", "عرض الكتفين بالنسبة لعرض الحوض", shoulder_width / hip_width, "×",
-            normal_text="مفيش مدى منشور بنستخدمه", decimals=2,
+            normal_text="مفيش مدى منشور", decimals=2,
             method="عرض الكتفين مقسوم على عرض الحوض من نقاط الجسم.",
             note="ده شكل مش وزن، ومش بيتحوّل لأي نسبة دهون.",
         ))

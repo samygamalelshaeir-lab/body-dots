@@ -94,23 +94,44 @@ class _Writer:
 
     def table_row(self, cells: list[str], size: float = 9, bold: bool = False,
                   colour=(0.1, 0.1, 0.12)) -> None:
-        """One row, right to left: name, value, range, status."""
-        widths = [0.34, 0.20, 0.28, 0.18]
+        """One row, right to left: name, value, range, status.
+
+        Each cell is wrapped inside its own column and drawn from the column's
+        right edge, so nothing spills into the next column or off the page.
+        """
+        widths = [0.30, 0.17, 0.31, 0.22]
         total = PAGE_W - 2 * MARGIN
-        if self.y < MARGIN + 20 * mm:
+        columns = []
+        right = PAGE_W - MARGIN
+        for share in widths:
+            width = total * share
+            columns.append((right - width, width))
+            right -= width
+
+        wrapped = []
+        for cell, (_, width) in zip(cells, columns):
+            wrapped.append(self._wrap(cell or "-", size, width - 6))
+
+        height = max(len(lines) for lines in wrapped) * (size + 4)
+        if self.y - height < MARGIN + 26 * mm:
             self.new_page()
-        x = PAGE_W - MARGIN
-        for cell, share in zip(cells, widths):
-            x -= total * share
-            self.pdf.setFont(self.font, size + (1 if bold else 0))
-            self.pdf.setFillColorRGB(*colour)
-            text = _shape(cell or "-")
-            self.pdf.drawString(x + 2, self.y, text)
-        self.y -= size + 5
+        self.pdf.setFont(self.font, size + (1 if bold else 0))
+        self.pdf.setFillColorRGB(*colour)
+        for lines, (left, width) in zip(wrapped, columns):
+            for index, line in enumerate(lines):
+                self.pdf.drawRightString(left + width - 3, self.y - index * (size + 4),
+                                         _shape(line))
+        self.y -= height + 4
 
     def new_page(self) -> None:
         self.pdf.showPage()
         self.y = PAGE_H - MARGIN
+
+    def footer(self, text: str) -> None:
+        """A line at the foot of the page, so the page is not mostly white space."""
+        self.pdf.setFont(self.font, 8)
+        self.pdf.setFillColorRGB(0.45, 0.45, 0.5)
+        self.pdf.drawCentredString(PAGE_W / 2, MARGIN - 6 * mm, _shape(text))
 
     def finish(self) -> None:
         self.pdf.showPage()
@@ -126,8 +147,7 @@ def build_report(measurement: Measurement, out_path: str | Path,
     writer = _Writer(out)
 
     writer.line(TITLE, size=20, gap=10, bold=True)
-    stamp = time.strftime("%Y-%m-%d  %H:%M")
-    writer.line("التاريخ والوقت: " + _ltr(stamp), size=10, colour=(0.35, 0.35, 0.4))
+    writer.line(_ltr(time.strftime("%Y-%m-%d   %H:%M")), size=10, colour=(0.35, 0.35, 0.4))
     writer.rule()
     writer.space(4)
 
@@ -183,6 +203,7 @@ def build_report(measurement: Measurement, out_path: str | Path,
 
     writer.rule()
     writer.line(NOT_MEDICAL, size=10, gap=6, colour=(0.55, 0.2, 0.1))
+    writer.footer("Body Dots — تقرير القياسات")
     writer.finish()
     return out
 
