@@ -221,7 +221,11 @@ def test_the_pose_landmarker_imports_without_matplotlib():
     import sys
     from pathlib import Path
 
-    if importlib.util.find_spec("mediapipe") is None:
+    try:
+        spec = importlib.util.find_spec("mediapipe")
+    except (ImportError, ValueError):
+        spec = None          # the tests' stand-in module has no spec
+    if spec is None:
         return
 
     root = Path(__file__).resolve().parents[1]
