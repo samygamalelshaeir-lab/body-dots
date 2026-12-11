@@ -27,6 +27,22 @@ from shoot_measure import Shooter, StillCamera, StopAfter  # noqa: E402
 WIDTH, HEIGHT = 1280, 720
 
 
+class FramesCamera:
+    """A camera that plays a short list of frames, then holds on the last one."""
+
+    def __init__(self, frames) -> None:
+        self.frames = frames
+        self.index = 0
+
+    def read(self):
+        frame = self.frames[min(self.index, len(self.frames) - 1)]
+        self.index += 1
+        return True, frame.copy()
+
+    def release(self) -> None:
+        pass
+
+
 def run(settings, frame, keys, frames, profile=None, profile_path="/tmp/shot_profile.json"):
     """keys: {frame_number: key}, because the shooter presses on a chosen frame."""
     renderer = Renderer(settings, ArabicText(asset_path(FONT_NAME), int(settings["font_size"])))
@@ -35,7 +51,8 @@ def run(settings, frame, keys, frames, profile=None, profile_path="/tmp/shot_pro
     shooter = Shooter(keys if isinstance(keys, dict) else
                       {index + 1: key for index, key in enumerate(keys)})
     try:
-        body_dots.run_camera(settings, detector, renderer, tracker, StillCamera(frame), shooter,
+        camera = FramesCamera(frame) if isinstance(frame, (list, tuple)) else StillCamera(frame)
+        body_dots.run_camera(settings, detector, renderer, tracker, camera, shooter,
                              StopAfter(frames), profile=profile or {}, profile_path=profile_path)
     finally:
         detector.close()
@@ -73,9 +90,8 @@ def main() -> int:
     screens["side_result"] = run(quick, sideways, {1: ord("s")}, 4,
                                  profile={"height_cm": 178.0, "cm_per_px": 0.35})
     # a body that just left the frame, two people at once, and the hidden hud
-    leaving = dict(settings)
-    leaving["hold_frames"] = 12
-    screens["last_known"] = run(leaving, photo, {}, 2)
+    # the person walks out of the frame: the last shape stays, in amber
+    screens["last_known"] = run(settings, [photo, photo, empty, empty, empty, empty], {}, 7)
     both = frame_from_photo(load_photo("/downloads/photos/table_event.jpg"), WIDTH, HEIGHT)
     screens["two_people"] = run(settings, both, {}, 4)
     screens["hud_hidden"] = run(settings, photo, {1: ord("h")}, 3)
