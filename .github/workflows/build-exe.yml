@@ -1,0 +1,97 @@
+name: Build Windows exe
+
+# Every push of a version tag (v1.0, v1.1, ...) builds BodyDots.exe on a real
+# Windows machine and attaches it to a public Release, so anyone can download
+# it without a GitHub account. The release asset is a plain .exe, unsigned.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Run the detection, drawing and app tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+      - name: Run tests
+        run: python tests/run_tests.py
+
+  build:
+    name: Build BodyDots.exe
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+      - name: Build the exe
+        # --noconsole: no black console window. The model and the Arabic font
+        # travel inside the exe. MediaPipe's unused extras (jax, matplotlib and
+        # friends) are left out, which is most of the size.
+        run: >
+          python -m PyInstaller --onefile --noconsole --name BodyDots
+          --add-data "assets/NotoNaskhArabic-Regular.ttf;assets"
+          --add-data "assets/pose_landmarker_full.task;assets"
+          --collect-binaries mediapipe
+          --exclude-module jax --exclude-module jaxlib --exclude-module matplotlib
+          --exclude-module scipy --exclude-module pandas --exclude-module IPython
+          --exclude-module tkinter --exclude-module PyQt5 --exclude-module PyQt6
+          --exclude-module PySide2 --exclude-module PySide6 --exclude-module torch
+          --exclude-module tensorflow --exclude-module pytest
+          body_dots.py
+      - name: Check the frozen exe can load the model and draw Arabic
+        run: |
+          dist\BodyDots.exe --self-test --report selftest.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content selftest.json
+      - name: Report the exe size
+        run: |
+          $size = (Get-Item dist\BodyDots.exe).Length / 1MB
+          Write-Output ("BodyDots.exe is {0:N1} MB" -f $size)
+      - name: Keep the exe as a build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BodyDots-exe
+          path: dist/BodyDots.exe
+          retention-days: 30
+      - name: Attach the exe to a public Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/BodyDots.exe
+          name: Body Dots ${{ github.ref_name }}
+          draft: false
+          prerelease: false
+          body: |
+            Body Dots ${{ github.ref_name }} for Windows.
+
+            Download BodyDots.exe below and double-click it. No GitHub account is needed,
+            and there is nothing to set up: the camera starts and every person in front
+            of the laptop is drawn as dots joined by bones on a dark background.
+
+            The window says in Arabic whether a person is in frame and how many there are.
+            Esc quits, h hides the on-screen text.
+
+            The exe is not code-signed, so Windows SmartScreen may warn on the first run:
+            click More info, then Run anyway.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
