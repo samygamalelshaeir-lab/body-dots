@@ -19,6 +19,7 @@ laptop that sleeps stops watching.
 from __future__ import annotations
 
 import html
+import ipaddress
 import json
 import os
 import queue
@@ -52,6 +53,12 @@ DEFAULTS = {
     "telegram_token": "",
     "telegram_chat_id": "",
     "alert_repeat_seconds": 600.0,
+    # The presence sensor: a small device on the same wifi that posts JSON here.
+    # Off by default, so nothing listens and nothing changes on a machine that
+    # has no sensor. It posts to the same port as the phone page.
+    "sensor_enabled": False,
+    "sensor_path": "/sensor",
+    "sensor_stale_seconds": 180.0,
     "camera_name": "كاميرا اللابتوب",
 }
 
@@ -71,6 +78,28 @@ def lan_ip() -> str:
     finally:
         sock.close()
 
+
+def is_local_address(addr: str) -> bool:
+    """True for this machine or this network, false for the internet.
+
+    The sensor posts from a device on the same wifi. Anything that reaches the
+    server from outside the local network is refused, so the mode never
+    becomes a door into the laptop.
+    """
+    try:
+        ip = ipaddress.ip_address(str(addr).split("%")[0])
+    except ValueError:
+        return False
+    return bool(ip.is_loopback or ip.is_private or ip.is_link_local)
+
+
+def _span(seconds: float) -> str:
+    """A short Arabic duration: "أقل من دقيقة", "3 دقيقة", "ساعة"."""
+    if seconds < 60:
+        return "أقل من دقيقة"
+    if seconds < 3600:
+        return f"{int(seconds // 60)} دقيقة"
+    return f"{int(seconds // 3600)} ساعة"
 
 @dataclass
 class Event:
@@ -195,6 +224,9 @@ class SecurityMode:
         self._alert_second = False
         self.alerts_sent = 0
         self.alerts_failed = 0
+        self.sensor = {"last_seen": None, "present": False, "state": "",
+                       "distance_cm": None, "wifi": None, "uptime_s": None,
+                       "reports": 0}
         self.load_existing()
 
     # ---------------------------------------------------------------- storage
@@ -328,8 +360,16 @@ class SecurityMode:
                 self._write(img)
         if frame is not None:
             self._write(frame)
+        # A sensor event arrives with no frame of its own. The camera is
+        # running anyway, so the newest buffered frame is what the phone sees.
+        snap_img = frame
+        if snap_img is None and self._buffer:
+            snap_img = cv2.imdecode(np.frombuffer(self._buffer[-1][1], np.uint8),
+                                    cv2.IMREAD_COLOR)
+        if snap_img is not None:
             snap = event.clip.with_suffix(".jpg")
-            ok, data = cv2.imencode(".jpg", cv2.cvtColor(frame, cv2.COLOR_RGB2BGR),
+            bgr = snap_img if frame is None else cv2.cvtColor(snap_img, cv2.COLOR_RGB2BGR)
+            ok, data = cv2.imencode(".jpg", bgr,
                                     [cv2.IMWRITE_JPEG_QUALITY,
                                      int(self.settings["snapshot_quality"])])
             if ok:
@@ -347,6 +387,60 @@ class SecurityMode:
                 self._alerted = True
             except OSError as error:
                 self.log(f"telegram: snapshot unreadable ({type(error).__name__})")
+
+    # ------------------------------------------------------------------ sensor
+    def on_sensor(self, payload) -> bool:
+        """Take one report from the presence sensor.
+
+        Returns True when the report was usable. The sensor is a device on the
+        wifi, not a trusted client: anything that does not look like a report
+        is dropped, and the app keeps running.
+        """
+        if not self.settings.get("sensor_enabled"):
+            return False
+        if not isinstance(payload, dict):
+            return False
+        present = payload.get("present")
+        if isinstance(present, bool):
+            pass
+        elif isinstance(present, str):
+            present = present.strip().lower() in ("1", "true", "yes", "on", "present")
+        elif isinstance(present, (int, float)):
+            present = bool(present)
+        else:
+            return False
+        now = time.time()
+        was_present = bool(self.sensor["present"])
+        with self._lock:
+            self.sensor["last_seen"] = now
+            self.sensor["present"] = present
+            self.sensor["reports"] = int(self.sensor.get("reports") or 0) + 1
+            if "state" in payload:
+                self.sensor["state"] = str(payload["state"])[:40]
+            for key in ("distance_cm", "wifi", "uptime_s"):
+                if key in payload:
+                    try:
+                        self.sensor[key] = float(payload[key])
+                    except (TypeError, ValueError):
+                        pass
+        # The heartbeat matters as much as the presence: it is how the app
+        # knows the sensor is alive rather than merely quiet.
+        if present and not was_present:
+            self.trigger(source="sensor")
+        return True
+
+    def sensor_status(self) -> tuple[str, bool]:
+        """(the line for the panel, whether the sensor is healthy)."""
+        if not self.settings.get("sensor_enabled"):
+            return "", True
+        last = self.sensor.get("last_seen")
+        if not last:
+            return "الحساس: مستني أول إشارة", False
+        age = max(0.0, time.time() - last)
+        stale_after = float(self.settings.get("sensor_stale_seconds") or 180.0)
+        if age <= stale_after:
+            return f"الحساس: متوصل · آخر إشارة قبل {_span(age)}", True
+        return f"الحساس: مقطوع من {_span(age)}", False
 
     # ------------------------------------------------------------------ frames
     def on_frame(self, frame: np.ndarray, person_present: bool,
@@ -437,6 +531,7 @@ class SecurityMode:
         last = (datetime.fromtimestamp(self.last_event_at).strftime("%H:%M:%S")
                 if self.last_event_at else "لسه مفيش")
         state = "الكاميرا شغالة" if self.camera_ok else "الكاميرا مش شغالة"
+        sensor_line, sensor_ok = self.sensor_status()
         return f"""<!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -457,6 +552,7 @@ a{{color:#6cb6ff;font-size:13px;text-decoration:none}}
 </style></head><body>
 <h1>وضع الأمان</h1>
 <div class="state{' bad' if not self.camera_ok else ''}">{state} · آخر حدث: {last}</div>
+{f'<div class="state{"" if sensor_ok else " bad"}">{sensor_line}</div>' if sensor_line else ''}
 <ul>{''.join(rows)}</ul>
 </body></html>"""
 
@@ -485,6 +581,9 @@ a{{color:#6cb6ff;font-size:13px;text-decoration:none}}
                     payload = json.dumps({
                         "active": mode.active,
                         "camera_ok": mode.camera_ok,
+                        "sensor_enabled": bool(mode.settings.get("sensor_enabled")),
+                        "sensor": mode.sensor,
+                        "sensor_line": mode.sensor_status()[0],
                         "last_event": mode.last_event_at,
                         "bytes": mode.bytes_used(),
                         "events": [event.as_dict() for event in mode.events[:50]],
@@ -500,6 +599,33 @@ a{{color:#6cb6ff;font-size:13px;text-decoration:none}}
                             self._send(200, target.read_bytes(), ctype)
                             return
                 self._send(404, b"not found", "text/plain; charset=utf-8")
+
+            def do_POST(self):  # noqa: N802
+                """The sensor's door: one JSON report, nothing else."""
+                path = unquote(self.path.split("?")[0])
+                target = str(mode.settings.get("sensor_path") or "/sensor")
+                if path != target or not mode.settings.get("sensor_enabled"):
+                    self._send(404, b"not found", "text/plain; charset=utf-8")
+                    return
+                if not is_local_address(self.client_address[0]):
+                    self._send(403, b"local network only", "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except (TypeError, ValueError):
+                    length = 0
+                if length <= 0 or length > 4096:
+                    self._send(400, b"bad body", "text/plain; charset=utf-8")
+                    return
+                try:
+                    payload = json.loads(self.rfile.read(length).decode("utf-8", "replace"))
+                except (ValueError, OSError):
+                    self._send(400, b"bad json", "text/plain; charset=utf-8")
+                    return
+                if not mode.on_sensor(payload):
+                    self._send(400, b"ignored", "text/plain; charset=utf-8")
+                    return
+                self._send(200, b'{"ok": true}', "application/json; charset=utf-8")
 
         try:
             self._server = ThreadingHTTPServer(("0.0.0.0", int(self.settings["port"])), Handler)

@@ -116,6 +116,11 @@ DEFAULTS: dict = {
         "telegram_token": "",
         "telegram_chat_id": "",
         "alert_repeat_seconds": 600.0,
+        # The presence sensor posts JSON to the same port as the phone page,
+        # on this path. Off until a sensor actually exists.
+        "sensor_enabled": False,
+        "sensor_path": "/sensor",
+        "sensor_stale_seconds": 180.0,
     },
 }
 

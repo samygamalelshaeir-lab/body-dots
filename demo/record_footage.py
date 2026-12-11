@@ -90,6 +90,22 @@ class RecordingCv2:
     def waitKey(self, delay):
         return 255
 
+
+class ScriptedCv2(RecordingCv2):
+    """The recorder, with keys pressed on chosen frames, like a person would."""
+
+    def __init__(self, out_path: Path, fps: float, keys: dict[int, int]):
+        super().__init__(out_path, fps)
+        self.keys = dict(keys)
+        self.frame = 0
+
+    def imshow(self, window, canvas):
+        self.frame += 1
+        super().imshow(window, canvas)
+
+    def waitKey(self, delay):
+        return self.keys.get(self.frame, 255)
+
     def getWindowProperty(self, window, prop):
         return 1.0
 
@@ -118,25 +134,41 @@ def main(argv=None) -> int:
     parser.add_argument("--black-frames", type=int, default=150)
     parser.add_argument("--start-frame", type=int, default=0,
                         help="skip to this frame in the source")
+    parser.add_argument("--keys", default="",
+                        help="keys pressed on chosen frames, e.g. 12:c,20:1,21:ENTER")
+    parser.add_argument("--profile", help="profile file holding height, weight and calibration")
+    parser.add_argument("--report-dir", help="where the PDF report is written")
     args = parser.parse_args(argv)
 
     settings, _, _ = config_module.load()
     # footage: the Arabic labels stay, the frame rate and the debug labels go
     settings["show_fps"] = False
     settings["show_debug"] = False
+    if args.report_dir:
+        settings["report_dir"] = args.report_dir
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
 
     detector = PoseDetector(asset_path(settings["model"]), settings)
     renderer = Renderer(settings, ArabicText(asset_path(FONT_NAME), int(settings["font_size"])))
     tracker = PresenceTracker(settings)
+    from bd import profile as profile_module
+
+    profile = {}
+    if args.profile:
+        profile, _ = profile_module.load(args.profile)
     camera = VideoCamera(args.source, args.black_tail or None, args.black_frames,
                          args.start_frame)
-    recorder = RecordingCv2(out, args.fps)
+    keys = {}
+    for item in filter(None, args.keys.split(",")):
+        frame_text, name = item.split(":", 1)
+        keys[int(frame_text)] = 13 if name.upper() == "ENTER" else ord(name)
+    recorder = ScriptedCv2(out, args.fps, keys)
     total = args.frames + (args.black_frames if args.black_tail else 0)
     try:
         body_dots.run_camera(settings, detector, renderer, tracker, camera, recorder,
-                             StopAfter(total))
+                             StopAfter(total), profile=profile,
+                             profile_path=args.profile or "/tmp/footage_profile.json")
     finally:
         detector.close()
     print(f"{out}: {recorder.shown} frames")

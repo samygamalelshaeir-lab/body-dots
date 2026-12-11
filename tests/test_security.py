@@ -12,6 +12,7 @@ import json
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -165,3 +166,96 @@ def test_a_failed_alert_still_leaves_the_clip_on_disk():
     assert mode.alerts_failed >= 1, "the failure was not noticed"
     assert not any("BADTOKEN" in line for line in logs), "the token reached the log"
     mode.stop()
+
+
+# ---------------------------------------------------------------- the sensor
+def _post(port: int, path: str, payload, raw: bytes | None = None):
+    body = raw if raw is not None else json.dumps(payload).encode()
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body,
+                                     method="POST",
+                                     headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status, response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.read()
+
+
+def test_the_sensor_door_is_shut_when_no_sensor_is_configured():
+    mode, _ = _mode(port=0)
+    mode.start_server()
+    port = mode._server.server_address[1]
+    status, _ = _post(port, "/sensor", {"present": True, "state": "present"})
+    assert status == 404, f"the sensor door answered {status} while switched off"
+    assert not mode.events, "a switched-off sensor created a clip"
+    mode.stop()
+
+
+def test_a_sensor_report_starts_a_clip_and_a_snapshot_like_the_camera():
+    mode, _ = _mode(port=0, sensor_enabled=True)
+    mode.active = True
+    # the camera is running, so there is a frame to attach to the alert
+    start = time.time()
+    for index in range(6):
+        mode.on_frame(_frame(30), False, now=start + index * 0.1)
+    mode.start_server()
+    port = mode._server.server_address[1]
+    status, _ = _post(port, "/sensor",
+                      {"present": True, "state": "present", "distance_cm": 180,
+                       "wifi": -58, "uptime_s": 900})
+    assert status == 200, f"the sensor report was refused with {status}"
+    assert mode.events or mode._current is not None, "the sensor report started no clip"
+    current = mode._current
+    assert current is not None and current.source == "sensor", "the clip is not marked as the sensor's"
+    assert current.frames > 0, "the clip has no frames in it"
+    snap = current.clip.with_suffix(".jpg")
+    assert snap.exists() and snap.stat().st_size > 0, "no snapshot was saved for the alert"
+    assert mode.sensor["reports"] == 1 and mode.sensor["distance_cm"] == 180
+    line, healthy = mode.sensor_status()
+    assert healthy and "متوصل" in line, f"the panel line is wrong: {line}"
+    mode.stop()
+
+
+def test_the_heartbeat_is_not_an_event_and_a_silent_sensor_shows_as_lost():
+    mode, _ = _mode(port=0, sensor_enabled=True, sensor_stale_seconds=1.0)
+    mode.active = True
+    mode.start_server()
+    port = mode._server.server_address[1]
+    status, _ = _post(port, "/sensor", {"present": False, "state": "quiet", "uptime_s": 120})
+    assert status == 200
+    assert not mode.events and mode._current is None, "a quiet heartbeat started a clip"
+    assert mode.sensor["last_seen"] is not None, "the heartbeat was not recorded"
+    line, healthy = mode.sensor_status()
+    assert healthy, "a fresh heartbeat reads as lost"
+    time.sleep(1.2)
+    line, healthy = mode.sensor_status()
+    assert not healthy and "مقطوع" in line, f"a silent sensor still reads as fine: {line}"
+    mode.stop()
+
+
+def test_a_malformed_report_is_ignored_and_the_app_keeps_running():
+    mode, _ = _mode(port=0, sensor_enabled=True)
+    mode.active = True
+    mode.start_server()
+    port = mode._server.server_address[1]
+    assert _post(port, "/sensor", None, raw=b"not json at all")[0] == 400
+    assert _post(port, "/sensor", {"state": "present"})[0] == 400      # no "present"
+    assert _post(port, "/sensor", {"present": {"nested": 1}})[0] == 400
+    assert _post(port, "/other", {"present": True})[0] == 404          # wrong path
+    assert not mode.events and mode._current is None, "a malformed report created a clip"
+    # still alive and still serving
+    assert urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5).status == 200
+    mode.stop()
+
+
+def test_only_the_local_network_can_reach_the_sensor_door():
+    from bd.security import is_local_address
+    assert is_local_address("127.0.0.1")
+    assert is_local_address("192.168.1.24")
+    assert is_local_address("10.0.0.7")
+    assert is_local_address("172.16.4.9")
+    assert is_local_address("::1")
+    assert is_local_address("fe80::1")
+    assert not is_local_address("8.8.8.8")
+    assert not is_local_address("41.33.10.5")
+    assert not is_local_address("not an address")

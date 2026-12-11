@@ -281,15 +281,11 @@ class Renderer:
         """The security mode panel: state, last event, disk, phone address, QR.
 
         Everything a person needs to trust the mode at a glance, on the frame
-        itself, so it is visible without opening anything.
+        itself, so it is visible without opening anything. The box grows with
+        the lines it holds, so the sensor line can never sit on the QR.
         """
-        box_w = 372
-        box_h = 236
-        x = width - box_w - 16
-        y = 16
-        self._panel(frame, x, y, box_w, box_h, color=(18, 20, 24), alpha=0.84)
-        self.text.draw(frame, "وضع الأمان", (x + box_w - 14, y + 10),
-                       color=(126, 224, 129), anchor="rt", size=self.title_size)
+        sensor_line, sensor_ok = (mode.sensor_status() if hasattr(mode, "sensor_status")
+                                  else ("", True))
         clips = len(mode.events)
         mb = mode.bytes_used() / (1024 * 1024)
         last = ("لسه مفيش" if not mode.last_event_at else
@@ -303,32 +299,50 @@ class Renderer:
             f"بيتحفظ {int(mode.settings['retention_days'])} يوم وبعدها بيتمسح",
             camera,
         ]
-        top = y + 46
+        if sensor_line:
+            lines.append(sensor_line)
+        colours = [(232, 236, 240)] * len(lines)
+        if not mode.camera_ok:
+            colours[3] = (120, 130, 245)
+        if sensor_line and not sensor_ok:
+            colours[4] = (120, 130, 245)
+
+        box_w = 372
+        top = 46
+        line_h = self.small_size + 8
+        # the text first, then the thumbnails, then the QR: three bands, so a
+        # line of text can never be drawn over a picture or over the code
+        thumbs_top = top + (len(lines) - 1) * line_h + self.small_size + 12
+        qr_top = thumbs_top + 42 + 14
+        box_h = qr_top + 92 + 14
+        x = width - box_w - 16
+        y = 16
+        self._panel(frame, x, y, box_w, box_h, color=(18, 20, 24), alpha=0.84)
+        self.text.draw(frame, "وضع الأمان", (x + box_w - 14, y + 10),
+                       color=(126, 224, 129), anchor="rt", size=self.title_size)
         for index, line in enumerate(lines):
-            self.text.draw(frame, line, (x + box_w - 14, top + index * (self.small_size + 8)),
-                           color=(232, 236, 240) if index != 3 or mode.camera_ok else (120, 130, 245),
-                           anchor="rt", size=self.small_size)
+            self.text.draw(frame, line, (x + box_w - 14, y + top + index * line_h),
+                           color=colours[index], anchor="rt", size=self.small_size)
         # thumbnails of the last visits, so the panel shows what was seen
         thumbs = [event.snapshot for event in mode.events if event.snapshot is not None][:3]
         for index, path in enumerate(thumbs):
-            self._thumb(frame, path, x + 14 + index * 62, y + 46, 56, 42)
+            self._thumb(frame, path, x + 14 + index * 62, y + thumbs_top, 56, 42)
         # the phone address, in Latin, and a QR of it, side by side so neither
         # sits on top of the other
         url = mode.url()
         qr = _qr_image(url, size=92)
         qr_left = x + 14
-        qr_top = y + box_h - 104
         if qr is not None:
             qh, qw = qr.shape[:2]
-            frame[qr_top:qr_top + qh, qr_left:qr_left + qw] = qr
+            frame[y + qr_top:y + qr_top + qh, qr_left:qr_left + qw] = qr
             text_x = qr_left + qw + 12
         else:
             text_x = qr_left
-        self._latin(frame, url.replace("http://", ""), (text_x, qr_top + 26), 0.44,
+        self._latin(frame, url.replace("http://", ""), (text_x, y + qr_top + 26), 0.44,
                     color=(150, 182, 255))
-        self.text.draw(frame, "امسح الكود من تليفونك،", (x + box_w - 14, qr_top + 54),
+        self.text.draw(frame, "امسح الكود من تليفونك،", (x + box_w - 14, y + qr_top + 54),
                        color=(160, 168, 176), anchor="rt", size=self.small_size)
-        self.text.draw(frame, "على نفس الواي فاي", (x + box_w - 14, qr_top + 54 + self.small_size + 6),
+        self.text.draw(frame, "على نفس الواي فاي", (x + box_w - 14, y + qr_top + 54 + self.small_size + 6),
                        color=(160, 168, 176), anchor="rt", size=self.small_size)
 
     def message_frame(self, text: str, width: int = 960, height: int = 420,
