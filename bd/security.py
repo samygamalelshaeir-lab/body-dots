@@ -150,6 +150,7 @@ class TelegramAlert:
         self.api_updates = api_updates or self.API_UPDATES
         self.learned = False
         self.corrected_from = ""
+        self.last_message_id = None
 
     @property
     def ready(self) -> bool:
@@ -237,7 +238,15 @@ class TelegramAlert:
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 ok = 200 <= response.status < 300
-            self.log("telegram: sent" if ok else "telegram: send refused")
+                body = response.read() if ok else b""
+            if ok:
+                try:
+                    result = json.loads(body.decode("utf-8", "replace")).get("result") or {}
+                    self.last_message_id = result.get("message_id")
+                except (ValueError, AttributeError):
+                    self.last_message_id = None
+            self.log(f"telegram: sent (message {self.last_message_id})" if ok
+                     else "telegram: send refused")
             return ok
         except urllib.error.HTTPError as error:
             self.log(f"telegram: failed (HTTP {error.code})")
