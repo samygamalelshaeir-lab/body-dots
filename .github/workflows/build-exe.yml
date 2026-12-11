@@ -35,6 +35,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -43,12 +45,18 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install pyinstaller
+      - name: Write the Windows version resource
+        # Windows shows these fields in the file's Properties, and a signing
+        # service needs the product name and version on the binary it signs.
+        # The version comes from the tag, or from the newest tag on a manual run.
+        run: python scripts/make_version_info.py --ref "${{ github.ref_name }}" --out build/version_info.txt
       - name: Build the exe
         # --noconsole: no black console window. The model and the Arabic font
         # travel inside the exe. MediaPipe's unused extras (jax, matplotlib and
         # friends) are left out, which is most of the size.
         run: >
           python -m PyInstaller --onefile --noconsole --name BodyDots
+          --version-file build/version_info.txt
           --add-data "assets/NotoNaskhArabic-Regular.ttf;assets"
           --add-data "assets/pose_landmarker_full.task;assets"
           --collect-binaries mediapipe
@@ -111,6 +119,10 @@ jobs:
             البرنامج **مش جهاز طبي ومش بيشخّص**، ومفيش فيه نسبة مرض ولا نسبة خطر ولا نسبة دهون. الأرقام من صورة كاميرا ويب وفيها نسبة خطأ، والطول لوحده تقديري بزيادة أو نقص حوالي 3 سم. لو رقم طلع برا المدى بشكل واضح أو معاه ألم، اعرض التقرير على دكتور.
 
             الملف مش موقّع رقميًا، فـ Windows SmartScreen ممكن يقول "Windows protected your PC": دوس **More info** وبعدها **Run anyway**. بصمة الملف (SHA-256) مكتوبة في صفحة المستودع وفي تفاصيل الملف تحت.
+
+            ### Code signing policy / سياسة التوقيع
+
+            النسخة دي مش موقّعة. المشروع قدّم طلب لـ SignPath Foundation عشان توقيع مجاني للمشاريع مفتوحة المصدر، ولو الطلب اتقبل، النسخ اللي هتتنشر بعد كده هتكون موقّعة منهم وويندوز هيعرض **SignPath Foundation** كاسم الناشر. لحد ما ده يحصل، الملف مش موقّع. التفاصيل في صفحة المستودع: <https://github.com/samygamalelshaeir-lab/body-dots#code-signing-policy>
 
             Body Dots ${{ github.ref_name }} for Windows: full-body pose tracking drawn as dots and bones, plus measurements (height from a one-time calibration, typed weight, BMI, shoulder and trunk tilt, leg length difference, knee angle, body shape from the silhouette), each shown with its published range and source, and an Arabic PDF report. It is not a medical device and does not diagnose anything.
         env:
