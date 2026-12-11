@@ -150,6 +150,7 @@ class TelegramAlert:
     """
 
     API = "https://api.telegram.org/bot{token}/sendPhoto"
+    API_TEXT = "https://api.telegram.org/bot{token}/sendMessage"
     API_UPDATES = "https://api.telegram.org/bot{token}/getUpdates"
 
     def __init__(self, token: str = "", chat_id: str = "", log=None,
@@ -229,6 +230,44 @@ class TelegramAlert:
             if found and found != before:
                 return self._post(photo, caption, found)
         return False
+
+    def send_text(self, text: str) -> bool:
+        """One message with no picture.
+
+        Used when an event happened but there is no frame to attach, which is
+        the camera-is-down case: a silent alert is worse than a plain one.
+        """
+        if not self.token or not text:
+            return False
+        if not self.chat_id:
+            self.resolve_chat_id()
+        if not self.chat_id:
+            self.log("telegram: no chat id yet, nothing to send to")
+            return False
+        url = (self.api.replace("/sendPhoto", "/sendMessage")
+               if self.api.endswith("/sendPhoto") else self.api)
+        body = json.dumps({"chat_id": self.chat_id, "text": text}).encode("utf-8")
+        request = urllib.request.Request(url, data=body, method="POST",
+                                         headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                ok = 200 <= response.status < 300
+                payload = response.read() if ok else b""
+            if ok:
+                try:
+                    result = json.loads(payload.decode("utf-8", "replace")).get("result") or {}
+                    self.last_message_id = result.get("message_id")
+                except (ValueError, AttributeError):
+                    self.last_message_id = None
+            self.log(f"telegram: text sent (message {self.last_message_id})" if ok
+                     else "telegram: text refused")
+            return ok
+        except urllib.error.HTTPError as error:
+            self.log(f"telegram: text failed (HTTP {error.code})")
+            return False
+        except Exception as error:
+            self.log(f"telegram: text failed ({self.scrub(type(error).__name__)})")
+            return False
 
     def _post(self, photo: bytes, caption: str, chat_id: str) -> bool:
         boundary = "----bodydots" + str(int(time.time() * 1000))
@@ -472,15 +511,20 @@ class SecurityMode:
         self._alerted = False
         self._alert_second = False
         self.log(f"security: event started ({source}) {event.clip.name}")
-        if event.snapshot is not None and self.alert.ready:
+        if self.alert.ready:
             when = datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M:%S")
             camera = self.settings.get("camera_name", "")
-            caption = f"حد قدام الكاميرا · {when} · {camera}"
-            try:
-                self._post_alert(event.snapshot.read_bytes(), caption)
-                self._alerted = True
-            except OSError as error:
-                self.log(f"telegram: snapshot unreadable ({type(error).__name__})")
+            who = "حد قدام الكاميرا" if source == "camera" else "الحساس حَسّ بحركة"
+            caption = f"{who} · {when} · {camera}"
+            if event.snapshot is not None:
+                try:
+                    self._post_alert(event.snapshot.read_bytes(), caption)
+                    self._alerted = True
+                except OSError as error:
+                    self.log(f"telegram: snapshot unreadable ({type(error).__name__})")
+            else:
+                # no frame at all: still tell him, with the reason in the line
+                self._post_alert(None, caption + " · من غير صورة، الكاميرا مش شغالة")
 
     # ---------------------------------------------------------------- telegram
     def refresh_telegram(self, force: bool = False) -> str:
@@ -636,7 +680,8 @@ class SecurityMode:
             if item is None:
                 return
             photo, caption = item
-            ok = self.alert.send(photo, caption)
+            ok = (self.alert.send(photo, caption) if photo
+                  else self.alert.send_text(caption))
             self.alerts_sent += 1 if ok else 0
             self.alerts_failed += 0 if ok else 1
 

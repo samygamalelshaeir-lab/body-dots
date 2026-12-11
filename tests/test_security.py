@@ -384,3 +384,23 @@ def test_the_panel_says_what_the_telegram_alert_is_waiting_for():
         assert "متوصل" in mode.telegram_line and "5755200659" in mode.telegram_line
     finally:
         server.shutdown()
+
+
+def test_an_alert_with_no_frame_still_arrives_as_a_line_of_text():
+    server, base = _bot()
+    try:
+        mode, _ = _mode(port=0, sensor_enabled=True)
+        mode.active = True
+        mode.alert = _alert_for(base, chat_id="5755200659")
+        # no camera frames at all: the buffer is empty and there is no picture
+        mode.trigger(source="sensor")
+        assert mode._current is not None and mode._current.snapshot is None
+        time.sleep(0.4)
+        assert _StubBot.sent, "nothing was sent when the camera had no frame"
+        body = _StubBot.sent[0]
+        payload = json.loads(body.decode("utf-8"))
+        assert "من غير صورة" in payload.get("text", ""), payload
+        assert payload.get("chat_id") == "5755200659"
+        mode.stop()
+    finally:
+        server.shutdown()
