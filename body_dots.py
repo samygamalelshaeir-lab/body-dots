@@ -355,7 +355,7 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
     if not profile.get("height_cm"):
         tell(i18n.msg("ar", "first_run"), 14)
 
-    def do_measure(width: int, height: int) -> None:
+    def do_measure(frame, width: int, height: int) -> None:
         nonlocal measurement, report_path
         if not persons_now:
             tell("مفيش حد في الكادر. قف قدام الكاميرا وخلي جسمك كله باين.", 6)
@@ -369,7 +369,17 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
         except ImportError:
             tell("ناقص مكتبة reportlab. شغّل: pip install -r requirements.txt", 8)
             return
-        result = measure_module.measure(persons_now[0], (width, height), profile)
+        person_for_measure = persons_now[0]
+        mask = None
+        if hasattr(detector, "measure_frame"):
+            try:
+                found, mask = detector.measure_frame(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+                if found:
+                    person_for_measure = found[0]
+            except Exception:
+                log_line(traceback.format_exc())
+                mask = None
+        result = measure_module.measure(person_for_measure, (width, height), profile, mask=mask)
         folder = settings.get("report_dir") or app_dir()
         path = report_module.report_name(folder)
         try:
@@ -508,7 +518,7 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
             input_mode, typed = "weight", ""
             tell("اكتب وزنك بالكيلوجرام وبعدين Enter. الوزن مبيتقاسش بالكاميرا.", 8)
         elif key == ord("m"):
-            do_measure(width, height)
+            do_measure(frame, width, height)
         elif key == ord("o"):
             if report_path and report_path.exists():
                 if not open_file(report_path):

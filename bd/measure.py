@@ -86,6 +86,9 @@ class Metric:
         return SOURCES.get(self.source_key, ("", ""))
 
 
+SHAPE_NO_RANGE = "مفيش مدى منشور"
+
+
 @dataclass
 class Measurement:
     """Everything measured from one standing body."""
@@ -96,6 +99,7 @@ class Measurement:
     bmi: float | None = None
     notes: list = field(default_factory=list)
     calibrated: bool = False
+    shape_note: str = ""      # the outline read as a sentence, never a judgement
 
     def get(self, key: str) -> Metric | None:
         for metric in self.metrics:
@@ -195,7 +199,83 @@ def bmi_category(value: float | None) -> str:
 
 
 # -- the measurements -----------------------------------------------------
-def measure(person, frame_size: tuple[int, int], profile: dict | None = None) -> Measurement:
+def silhouette_rows(mask, threshold: float = 0.5) -> list[tuple[int, int, int]]:
+    """Every row the body covers, as (y, left x, right x) in pixels."""
+    import numpy as np
+
+    array = np.asarray(mask, dtype="float32")
+    if array.ndim == 3:
+        array = array[:, :, 0]
+    rows = array > float(threshold)
+    out: list[tuple[int, int, int]] = []
+    for y in range(rows.shape[0]):
+        xs = np.flatnonzero(rows[y])
+        if xs.size:
+            out.append((y, int(xs[0]), int(xs[-1])))
+    return out
+
+
+def silhouette_shape(mask, person, frame_size: tuple[int, int]) -> dict:
+    """Widths of the body outline at the shoulders, the waist and the hips.
+
+    Everything is returned in pixels; the caller turns it into proportions. The
+    outline includes clothes and hair, so it is a shape, never a weight.
+    """
+    height_px, width_px = int(frame_size[1]), int(frame_size[0])
+    rows = silhouette_rows(mask)
+    if len(rows) < 20:
+        return {}
+
+    by_y = {y: (left, right) for y, left, right in rows}
+    top, bottom = rows[0][0], rows[-1][0]
+    body_height = float(bottom - top)
+    if body_height < 20:
+        return {}
+
+    def width_at(y: float) -> float:
+        nearest = min(by_y, key=lambda row_y: abs(row_y - y))
+        left, right = by_y[nearest]
+        return float(right - left)
+
+    def y_of(index: int) -> float:
+        return person.landmarks[index][1] * height_px
+
+    shoulder_y = (y_of(LEFT_SHOULDER) + y_of(RIGHT_SHOULDER)) / 2.0
+    hip_y = (y_of(LEFT_HIP) + y_of(RIGHT_HIP)) / 2.0
+    if not (top < shoulder_y < hip_y < bottom):
+        return {}
+
+    # the waist is the narrowest row between the shoulders and the hips
+    waist = min((abs(right - left), y) for y, left, right in rows
+                if shoulder_y < y < hip_y) if any(shoulder_y < y < hip_y for y, _, _ in rows) else None
+    widest = max((right - left, y) for y, left, right in rows)
+
+    return {
+        "body_height_px": body_height,
+        "shoulder_px": width_at(shoulder_y),
+        "hip_px": width_at(hip_y),
+        "waist_px": float(waist[0]) if waist else 0.0,
+        "widest_px": float(widest[0]),
+        "widest_y": widest[1],
+        "top_y": top,
+        "bottom_y": bottom,
+    }
+
+
+def shape_sentence(shoulder_px: float, hip_px: float) -> str:
+    """The outline described in words, with no judgement attached."""
+    if hip_px <= 0 or shoulder_px <= 0:
+        return ""
+    ratio = shoulder_px / hip_px
+    if ratio >= 1.05:
+        return "الكتفين أعرض من الحوض"
+    if ratio <= 0.95:
+        return "الحوض أعرض من الكتفين"
+    return "عرض الكتفين والحوض متقارب"
+
+
+def measure(person, frame_size: tuple[int, int], profile: dict | None = None,
+            mask=None) -> Measurement:
     """Every measurement for one standing body, with its range and source."""
     profile = profile or {}
     height_px, width_px = int(frame_size[1]), int(frame_size[0])
@@ -305,10 +385,40 @@ def measure(person, frame_size: tuple[int, int], profile: dict | None = None) ->
         method=("الطول محسوب من المسافة بين الكاحل والعين في الصورة، مضروبة في معايرة "
                 "انت عملتها بنفسك مرة واحدة (طولك انت)."),
         note=("من غير المعايرة مفيش سنتيمترات خالص، والبرنامج مبيخمّنش."
-              if not height_cm else "دقة تقديرية ± 3 سم، لأنها من صورة كاميرا ويب."),
+              if not height_cm else "دقة تقديرية بزيادة أو نقص 3 سم، لأنها من صورة كاميرا ويب."),
     ))
 
-    # weight and BMI: typed weight, calibrated height
+    # the outline itself, when the app handed a mask over
+    if mask is not None:
+        shape = silhouette_shape(mask, person, frame_size)
+        if shape:
+            body_px = shape["body_height_px"]
+            for key, name, value in (
+                ("silhouette_shoulder", "عرض الكتفين بالنسبة لطول الجسم",
+                 shape["shoulder_px"] / body_px),
+                ("silhouette_hip", "عرض الحوض بالنسبة لطول الجسم", shape["hip_px"] / body_px),
+                ("silhouette_waist", "أضيق عرض عند الوسط بالنسبة لطول الجسم",
+                 shape["waist_px"] / body_px),
+                ("silhouette_widest", "أعرض جزء في الجسم بالنسبة لطوله",
+                 shape["widest_px"] / body_px),
+            ):
+                result.metrics.append(Metric(
+                    key, name, value, "×",
+                    normal_text=SHAPE_NO_RANGE, decimals=2,
+                    method="عرض حدود الجسم في الصورة عند المستوى ده، مقسوم على طول الجسم في الصورة.",
+                    note=("الحدود بتشمل الهدوم والشعر والإيدين لو على الجنب، فده شكل "
+                          "مش وزن ومش نسبة دهون."),
+                ))
+            result.shape_note = shape_sentence(shape["shoulder_px"], shape["hip_px"])
+    else:
+        result.metrics.append(Metric(
+            "silhouette_shoulder", "عرض الكتفين بالنسبة لطول الجسم", None, "×",
+            normal_text=SHAPE_NO_RANGE,
+            method="عرض حدود الجسم من قناع الفصل (segmentation).",
+            note="محتاج صورة فيها الجسم كله عشان الحدود تتقري.",
+        ))
+
+    # weight and BMI: typed weight and calibrated height
     if height_cm and weight_kg:
         value = bmi(weight_kg, height_cm)
         result.bmi = value

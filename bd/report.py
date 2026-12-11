@@ -179,15 +179,27 @@ def build_report(measurement: Measurement, out_path: str | Path,
                                                           else (0.65, 0.2, 0.1))
         writer.table_row([metric.name, metric.value_text(), metric.normal_text or "-",
                           metric.status_ar()], colour=colour)
+    if measurement.shape_note:
+        writer.line(f"الشكل العام من حدود الجسم: {measurement.shape_note}", size=10, gap=6)
     writer.space(8)
 
     methods = [m for m in measurement.metrics if m.method]
     if methods:
         writer.line("إزاي اتقاست كل حاجة", size=14, gap=8, bold=True)
+        # one line per method, with the measurements that use it, so four
+        # silhouette rows do not repeat the same sentence four times
+        grouped: dict[str, list] = {}
         for metric in methods:
-            writer.line(f"{metric.name}: {metric.method}", size=9, gap=5)
-            if metric.note:
-                writer.line(metric.note, size=9, gap=9, colour=(0.35, 0.35, 0.4))
+            grouped.setdefault(metric.method, []).append(metric)
+        for method, metrics in grouped.items():
+            names = "، ".join(metric.name for metric in metrics)
+            writer.line(f"{names}: {method}", size=9, gap=5)
+            notes = []
+            for metric in metrics:
+                if metric.note and metric.note not in notes:
+                    notes.append(metric.note)
+            for note in notes:
+                writer.line(note, size=9, gap=9, colour=(0.35, 0.35, 0.4))
         writer.space(4)
 
     sources = {}
@@ -195,6 +207,19 @@ def build_report(measurement: Measurement, out_path: str | Path,
         name, url = metric.source()
         if name:
             sources[name] = url
+    # the sources and the notes get a page of their own, so neither page is a
+    # half-empty sheet
+    writer.new_page()
+    writer.line("ملاحظات مهمة", size=14, gap=8, bold=True)
+    for note in (
+        "الأرقام محسوبة من صورة كاميرا ويب، ففيها نسبة خطأ. الطول وحده تقديري، بزيادة أو نقص حوالي 3 سم.",
+        "المدى المنشور للمقارنة، مش هدف توصله. الرقم برا المدى مش معناه إن فيه مرض.",
+        "الوزن مكتوب بإيدك، والكاميرا مش بتقيسه. والشكل من حدود الجسم مش نسبة دهون.",
+        "لو الرقم مكتوب قبله شرطة، يعني مش مقاس لسه، والسبب مكتوب جنبه.",
+    ):
+        writer.line(note, size=10, gap=7)
+    writer.space(6)
+
     if sources:
         writer.line("المصادر", size=14, gap=8, bold=True)
         for name, url in sources.items():

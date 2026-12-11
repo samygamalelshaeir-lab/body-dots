@@ -158,7 +158,7 @@ class PoseDetector:
         self._frame = 0
         self.last_pass = "full"
 
-    def _build(self, confidence: float, mode):
+    def _build(self, confidence: float, mode, with_mask: bool = False):
         options = self._vision.PoseLandmarkerOptions(
             base_options=self._base_options(model_asset_path=str(self.model_path)),
             running_mode=mode,
@@ -166,7 +166,7 @@ class PoseDetector:
             min_pose_detection_confidence=confidence,
             min_pose_presence_confidence=float(self.settings["presence_confidence"]),
             min_tracking_confidence=float(self.settings["tracking_confidence"]),
-            output_segmentation_masks=False,
+            output_segmentation_masks=with_mask,
         )
         return self._vision.PoseLandmarker.create_from_options(options)
 
@@ -181,8 +181,32 @@ class PoseDetector:
 
         return mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb))
 
+    def measure_frame(self, rgb: np.ndarray):
+        """The people in one frame plus the body outline, for measuring shape.
+
+        Only runs when the user asks for a measurement, because the mask costs
+        a little time on every frame it is asked for.
+        """
+        landmarker = getattr(self, "_mask_landmarker", None)
+        if landmarker is None:
+            landmarker = self._build(self._levels[0], self._vision.RunningMode.IMAGE, with_mask=True)
+            self._mask_landmarker = landmarker
+        result = landmarker.detect(self._image(rgb))
+        persons = self._collect(result, "measure")
+        mask = None
+        masks = getattr(result, "segmentation_masks", None) or []
+        if masks:
+            try:
+                mask = masks[0].numpy_view()
+            except Exception:
+                mask = None
+        return persons, mask
+
     def close(self) -> None:
-        for landmarker in [self._video, *self._scans.values()]:
+        extra = [getattr(self, "_mask_landmarker", None)]
+        for landmarker in [self._video, *self._scans.values(), *extra]:
+            if landmarker is None:
+                continue
             try:
                 landmarker.close()
             except Exception:

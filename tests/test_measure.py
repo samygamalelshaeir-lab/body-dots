@@ -90,3 +90,69 @@ def test_bmi_is_computed_once_height_is_calibrated_and_weight_is_typed():
 def test_arm_span_is_only_reported_when_the_arms_are_out():
     body = person()                       # arms down, as fakes.body() builds them
     assert measure(body, FRAME, profile={}).get("arm_span_ratio").value is None
+
+
+def _body_mask():
+    """A stand-in silhouette: wide shoulders, narrower waist, then hips."""
+    import numpy as np
+
+    mask = np.zeros((720, 1280), dtype="float32")
+    mask[40:160, 600:680] = 1.0        # head
+    mask[160:320, 490:790] = 1.0       # shoulders, 300 px wide
+    mask[320:420, 540:740] = 1.0       # waist, 200 px
+    mask[420:560, 510:770] = 1.0       # hips, 260 px
+    mask[560:700, 520:620] = 1.0       # legs
+    mask[560:700, 660:760] = 1.0
+    return mask
+
+
+def _body_with_landmarks_on_the_mask():
+    from bd.pose import Person
+
+    points = [(0.5, 0.5, 0.9)] * 33
+    points[7] = points[8] = (0.5, 0.08, 0.9)      # ears
+    points[11] = (0.44, 0.25, 0.9)                # shoulders
+    points[12] = (0.56, 0.25, 0.9)
+    points[23] = (0.46, 0.62, 0.9)                # hips
+    points[24] = (0.54, 0.62, 0.9)
+    points[27] = (0.47, 0.93, 0.9)                # ankles
+    points[28] = (0.53, 0.93, 0.9)
+    points[25] = (0.47, 0.78, 0.9)                # knees
+    points[26] = (0.53, 0.78, 0.9)
+    points[13] = (0.42, 0.42, 0.9)                # elbows
+    points[14] = (0.58, 0.42, 0.9)
+    points[15] = (0.42, 0.58, 0.9)                # wrists
+    points[16] = (0.58, 0.58, 0.9)
+    return Person(points, 0.9, 11, "measure")
+
+
+def test_the_silhouette_measures_widths_at_the_right_levels():
+    from bd.measure import silhouette_shape
+
+    shape = silhouette_shape(_body_mask(), _body_with_landmarks_on_the_mask(), FRAME)
+    assert abs(shape["shoulder_px"] - 300) <= 2, shape
+    assert abs(shape["hip_px"] - 260) <= 2, shape
+    assert abs(shape["waist_px"] - 200) <= 2, shape
+    assert shape["body_height_px"] > 600
+
+
+def test_the_shape_sentence_describes_without_judging():
+    from bd.measure import shape_sentence
+
+    assert shape_sentence(300, 260) == "الكتفين أعرض من الحوض"
+    assert shape_sentence(250, 300) == "الحوض أعرض من الكتفين"
+    assert shape_sentence(280, 275) == "عرض الكتفين والحوض متقارب"
+
+
+def test_a_measurement_with_a_mask_carries_the_silhouette_and_a_sentence():
+    result = measure(_body_with_landmarks_on_the_mask(), FRAME, profile={}, mask=_body_mask())
+    shoulder = result.get("silhouette_shoulder")
+    assert shoulder is not None and shoulder.value and 0.3 < shoulder.value < 0.5
+    assert result.shape_note == "الكتفين أعرض من الحوض"
+
+
+def test_without_a_mask_the_silhouette_row_says_what_is_missing():
+    result = measure(person(), FRAME, profile={})
+    row = result.get("silhouette_shoulder")
+    assert row is not None and row.value is None
+    assert "الجسم كله" in row.note
