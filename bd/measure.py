@@ -42,6 +42,8 @@ SOURCES = {
                          "https://www.nature.com/articles/s41598-023-27976-8"),
     "leg_length": ("مراجعة طول الساقين عند البالغين، Chiropractic & Osteopathy 2005",
                    "https://pmc.ncbi.nlm.nih.gov/articles/PMC1232860/"),
+    "cva": ("زاوية الرأس والرقبة (CVA) عند البالغين، دراسة 2025",
+            "https://pmc.ncbi.nlm.nih.gov/articles/PMC11697479/"),
 }
 
 
@@ -272,6 +274,58 @@ def shape_sentence(shoulder_px: float, hip_px: float) -> str:
     if ratio <= 0.95:
         return "الحوض أعرض من الكتفين"
     return "عرض الكتفين والحوض متقارب"
+
+
+def head_forward_angle(person, frame_size: tuple[int, int]) -> float | None:
+    """The craniovertebral angle from a side view, in degrees.
+
+    The published measurement uses the tragus of the ear and the C7 vertebra.
+    Here the ear and the shoulder point stand in for them, which is why this is
+    offered as a side-view reading with its method written next to it, and only
+    when the person has actually turned sideways.
+    """
+    height_px, width_px = int(frame_size[1]), int(frame_size[0])
+    # only a body turned sideways has narrow shoulders in the picture; facing
+    # the camera the angle would be meaningless, so say there is no reading
+    shoulder_width = abs(person.landmarks[LEFT_SHOULDER][0]
+                         - person.landmarks[RIGHT_SHOULDER][0]) * width_px
+    span = body_span_px(person, height_px)
+    if span <= 1 or shoulder_width > 0.22 * span:
+        return None
+    best = None
+    for ear, shoulder in ((LEFT_EAR, LEFT_SHOULDER), (RIGHT_EAR, RIGHT_SHOULDER)):
+        if not (visible(person, ear) and visible(person, shoulder)):
+            continue
+        ex, ey = person.landmarks[ear][0] * width_px, person.landmarks[ear][1] * height_px
+        sx, sy = person.landmarks[shoulder][0] * width_px, person.landmarks[shoulder][1] * height_px
+        dx = abs(ex - sx)
+        dy = sy - ey                      # up is positive
+        if dx < 1 or dy < 1:              # facing the camera, not sideways
+            continue
+        angle = math.degrees(math.atan2(dy, dx))
+        score = person.landmarks[ear][2] + person.landmarks[shoulder][2]
+        if best is None or score > best[0]:
+            best = (score, angle)
+    return None if best is None else best[1]
+
+
+def measure_side(person, frame_size: tuple[int, int]) -> Measurement:
+    """The side-view reading on its own: head-forward posture."""
+    result = Measurement()
+    angle = head_forward_angle(person, frame_size)
+    result.metrics.append(Metric(
+        "cva", "زاوية الرأس والرقبة (من الجنب)", angle, "درجة",
+        normal_low=50.0, normal_high=None, normal_text="50 درجة أو أكتر", decimals=0,
+        source_key="cva",
+        method=("الزاوية بين خط من الكتف لأذنك والخط الأفقي، من صورة جانبية. "
+                "المعتمد في الأبحاث بيستخدم نتوء الأذن وفقرة C7، وهنا بنستخدم نقطة "
+                "الأذن والكتف من الموديل."),
+        note=("لازم تقف بجنبك للكاميرا. الرقم أقل من 50 درجة يعني الراس مايل قدام، "
+              "وده وصف لوضع مش تشخيص."),
+    ))
+    if angle is None:
+        result.notes.append("مش شايف جنبك. لف جسمك 90 درجة ناحية الكاميرا وجرب تاني.")
+    return result
 
 
 def measure(person, frame_size: tuple[int, int], profile: dict | None = None,

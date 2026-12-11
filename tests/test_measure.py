@@ -156,3 +156,63 @@ def test_without_a_mask_the_silhouette_row_says_what_is_missing():
     row = result.get("silhouette_shoulder")
     assert row is not None and row.value is None
     assert "الجسم كله" in row.note
+
+
+def _side_body(angle_deg: float):
+    """A body turned sideways, with the ear at a known angle above the shoulder.
+
+    Built in pixels and then normalised, because the frame is wider than it is
+    tall and an angle in fractions is not the angle on screen.
+    """
+    import math
+
+    from bd.pose import Person
+
+    width_px, height_px = FRAME
+    points = [(0.5, 0.5, 0.9)] * 33
+
+    def frac(x_px: float, y_px: float) -> tuple[float, float, float]:
+        return (x_px / width_px, y_px / height_px, 0.9)
+
+    shoulder = (0.50 * width_px, 0.30 * height_px)
+    reach = 0.20 * height_px
+    ear = (shoulder[0] - reach * math.cos(math.radians(angle_deg)),
+           shoulder[1] - reach * math.sin(math.radians(angle_deg)))
+    points[11] = frac(*shoulder)
+    points[12] = frac(shoulder[0] + 0.02 * width_px, shoulder[1])   # narrow: sideways
+    points[7] = frac(*ear)
+    points[8] = frac(ear[0] - 0.01 * width_px, ear[1])
+    points[23] = frac(0.50 * width_px, 0.62 * height_px)
+    points[24] = frac(0.52 * width_px, 0.62 * height_px)
+    points[27] = frac(0.50 * width_px, 0.93 * height_px)
+    points[28] = frac(0.52 * width_px, 0.93 * height_px)
+    return Person(points, 0.9, 11, "measure")
+
+
+def test_the_side_view_angle_matches_the_geometry():
+    from bd.measure import head_forward_angle
+
+    for expected in (40.0, 55.0, 70.0):
+        got = head_forward_angle(_side_body(expected), FRAME)
+        assert got is not None and abs(got - expected) < 2.0, (expected, got)
+
+
+def test_a_body_facing_the_camera_has_no_side_reading():
+    from bd.measure import head_forward_angle
+
+    facing = person()                 # ears above the shoulders, no sideways reach
+    assert head_forward_angle(facing, FRAME) is None
+
+
+def test_the_side_reading_carries_its_published_cut_off_and_says_what_to_do():
+    from bd.measure import measure_side
+
+    result = measure_side(_side_body(42.0), FRAME)
+    row = result.get("cva")
+    assert row is not None and row.value is not None
+    assert row.normal_low == 50.0
+    assert "CVA" in row.source()[0] or "الرقبة" in row.source()[0]
+    assert row.in_range() is False
+    missing = measure_side(person(), FRAME)
+    assert missing.get("cva").value is None
+    assert "بجنبك" in missing.notes[0] or "لف جسمك" in missing.notes[0]

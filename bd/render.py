@@ -41,7 +41,7 @@ LABEL_HINT = "Esc للخروج   •   h لإخفاء الشاشة"
 LABEL_PERSON = "شخص {number}"
 LABEL_CAMERA_BLOCKED = "الكاميرا متغطية — افتح غطا اللابتوب"
 LABEL_CAMERA_BLOCKED_HINT = "الكاميرا مش شايفة حاجة، فمفيش حاجة تتشاف"
-LABEL_MEASURE_HINT = "m للقياس   •   c للطول   •   w للوزن"
+LABEL_MEASURE_HINT = "m قياس   •   s من الجنب   •   c الطول   •   w الوزن"
 
 
 def shade(color: tuple[int, int, int], factor: float) -> tuple[int, int, int]:
@@ -244,6 +244,9 @@ class Renderer:
             rows.append(f"الوزن: {measurement.weight_kg:.0f} كجم")
         if measurement.bmi:
             rows.append(f"كتلة الجسم: {measurement.bmi:.1f}")
+        for metric in measurement.metrics:
+            if metric.key == "cva" and metric.value is not None:
+                rows.append(f"الراس والرقبة: {metric.value:.0f}°")
         for metric in measurement.metrics:
             if metric.key.startswith("knee_angle") and metric.value is not None:
                 side = "شمال" if metric.key.endswith("left") else "يمين"

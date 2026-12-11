@@ -336,6 +336,8 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
     notice_until = 0.0
     measurement = None
     report_path: Path | None = None
+    side_metrics: list = []
+    side_countdown = 0.0
 
     if not profile.get("height_cm"):
         pass  # the first-run sentence is put on screen just below
@@ -388,9 +390,34 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
             tell(f"مقدرتش أكتب التقرير: {exc}", 8)
             log_line(traceback.format_exc())
             return
+        if side_metrics:
+            result.metrics.extend(side_metrics)
         measurement = result
         report_path = path
         tell(f"التقرير اتحفظ: {path.name} — دوس o تفتحه", 9)
+
+    def do_side(frame, width: int, height: int) -> None:
+        """The side-view reading: head-forward posture, one number."""
+        nonlocal measurement, side_countdown
+        if not persons_now:
+            tell("مفيش حد في الكادر. قف بجنبك للكاميرا وجرب تاني.", 6)
+            return
+        person_for_measure = persons_now[0]
+        if hasattr(detector, "measure_frame"):
+            try:
+                found, _mask = detector.measure_frame(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+                if found:
+                    person_for_measure = found[0]
+            except Exception:
+                log_line(traceback.format_exc())
+        result = measure_module.measure_side(person_for_measure, (width, height))
+        angle = result.get("cva")
+        if angle is None or angle.value is None:
+            tell(result.notes[0] if result.notes else "مقدرتش أقيس من الجنب. جرب تاني.", 7)
+            return
+        side_metrics = [metric for metric in result.metrics if metric.key == "cva"]
+        measurement = result
+        tell(f"زاوية الراس والرقبة: {angle.value:.0f} درجة — {angle.status_ar()}", 8)
 
     def finish_typing() -> None:
         nonlocal input_mode, typed
@@ -479,10 +506,15 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
         last_time = now
         fps = (1.0 / elapsed) if fps == 0.0 else (fps * 0.9 + (1.0 / elapsed) * 0.1)
 
+        if side_countdown and now >= side_countdown:
+            side_countdown = 0.0
+            do_side(frame, width, height)
         if notice_text and now > notice_until:
             notice_text = ""
             renderer.notice = ""
-        if input_mode == "height":
+        if side_countdown:
+            renderer.prompt = f"استنى {max(0, int(side_countdown - time.time()) + 1)}..."
+        elif input_mode == "height":
             renderer.prompt = f"اكتب طولك بالسنتيمتر وبعدين Enter:  {typed}"
         elif input_mode == "weight":
             renderer.prompt = f"اكتب وزنك بالكيلوجرام وبعدين Enter:  {typed}"
@@ -519,6 +551,9 @@ def run_camera(settings: dict, detector, renderer, tracker, capture, cv2,
             tell("اكتب وزنك بالكيلوجرام وبعدين Enter. الوزن مبيتقاسش بالكاميرا.", 8)
         elif key == ord("m"):
             do_measure(frame, width, height)
+        elif key == ord("s"):
+            side_countdown = time.time() + 3.0
+            tell("قف بجنبك للكاميرا، جسمك ناحية الشمال، واستنى 3 ثواني.", 4)
         elif key == ord("o"):
             if report_path and report_path.exists():
                 if not open_file(report_path):
