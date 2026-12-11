@@ -28,6 +28,36 @@ import numpy as np
 from .assets import asset_path
 from .config import DEFAULTS
 
+
+def ensure_matplotlib() -> None:
+    """Let MediaPipe import when matplotlib is not in the build.
+
+    ``import mediapipe`` pulls in ``mediapipe.python.solutions``, which imports
+    matplotlib for its drawing helpers. This app draws its own skeleton and
+    never touches those helpers, and the Windows build leaves matplotlib out to
+    keep the exe small, so a stub stands in for it. Without this the frozen exe
+    starts and then dies with ModuleNotFoundError before the model loads.
+    """
+    try:
+        import matplotlib  # noqa: F401
+        import matplotlib.pyplot  # noqa: F401
+        return
+    except Exception:
+        pass
+    import sys
+    import types
+
+    pyplot = types.ModuleType("matplotlib.pyplot")
+    for name in ("plot", "show", "figure", "imshow", "axis", "savefig", "close", "title"):
+        setattr(pyplot, name, lambda *args, **kwargs: None)
+    package = types.ModuleType("matplotlib")
+    package.__version__ = "0"
+    package.pyplot = pyplot
+    package.use = lambda *args, **kwargs: None
+    package.rcParams = {}
+    sys.modules["matplotlib"] = package
+    sys.modules["matplotlib.pyplot"] = pyplot
+
 NOSE, LEFT_SHOULDER, RIGHT_SHOULDER = 0, 11, 12
 LEFT_HIP, RIGHT_HIP = 23, 24
 
@@ -129,6 +159,7 @@ class PoseDetector:
         # The two settings quiet MediaPipe's own stderr chatter in a console window.
         os.environ.setdefault("GLOG_minloglevel", "2")
         os.environ.setdefault("GLOG_logtostderr", "0")
+        ensure_matplotlib()
         from mediapipe.tasks.python import vision
         from mediapipe.tasks.python.core.base_options import BaseOptions
 

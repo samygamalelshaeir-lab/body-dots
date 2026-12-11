@@ -207,3 +207,30 @@ def test_two_people_standing_next_to_each_other_stay_two():
     detector = make_detector(video=together)
     persons = detector.detect(np.zeros((480, 640, 3), np.uint8), 1)
     assert len(persons) == 2
+
+
+def test_the_pose_landmarker_imports_without_matplotlib():
+    """The Windows build leaves matplotlib out, so the import must survive it."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    script = (
+        "import sys\n"
+        "class Blocker:\n"
+        "    def find_module(self, name, path=None):\n"
+        "        if name == 'matplotlib' or name.startswith('matplotlib.'):\n"
+        "            return self\n"
+        "    def load_module(self, name):\n"
+        "        raise ImportError('blocked')\n"
+        "sys.meta_path.insert(0, Blocker())\n"
+        f"sys.path.insert(0, {str(root)!r})\n"
+        "from bd.pose import ensure_matplotlib\n"
+        "ensure_matplotlib()\n"
+        "from mediapipe.tasks.python import vision\n"
+        "print(vision.PoseLandmarker.__name__)\n"
+    )
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=180)
+    assert result.returncode == 0, result.stderr[-800:]
+    assert "PoseLandmarker" in result.stdout
