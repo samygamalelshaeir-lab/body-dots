@@ -92,13 +92,19 @@ def same_body(first: "Person", second: "Person") -> bool:
     if overlap / min(area_a, area_b) > 0.55:
         return True
 
-    # a body seen only partly (behind a sofa) has a smaller box, so also look
-    # at how far apart the two hip centres are next to the size of the body
+    # A body seen only partly gets a smaller box than the same body seen whole,
+    # and the model reports both. Compare the hip centres against the larger
+    # body, and treat a small box sitting inside a big one as the same person.
     ax, ay = first.hip_centre()
     bx, by = second.hip_centre()
     gap = ((ax - bx) ** 2 + (ay - by) ** 2) ** 0.5
-    size = min(ay1 - ay0, by1 - by0)
-    return size > 0 and gap < 0.30 * size
+    size = max(ay1 - ay0, by1 - by0)
+    if size > 0 and gap < 0.35 * size:
+        return True
+    smaller, bigger = ((ax0, ay0, ax1, ay1), (bx0, by0, bx1, by1)) \
+        if area_a <= area_b else ((bx0, by0, bx1, by1), (ax0, ay0, ax1, ay1))
+    cx, cy = (smaller[0] + smaller[2]) / 2.0, (smaller[1] + smaller[3]) / 2.0
+    return bigger[0] <= cx <= bigger[2] and bigger[1] <= cy <= bigger[3]
 
 
 def score_landmarks(landmarks, core_indices) -> tuple[float, int]:

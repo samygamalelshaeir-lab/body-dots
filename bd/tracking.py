@@ -19,7 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .config import DEFAULTS
-from .pose import Person
+from .pose import Person, same_body
 
 
 @dataclass
@@ -97,6 +97,17 @@ class PresenceTracker:
                 if gap < best_distance:
                     best_index, best_distance = index, gap
             if best_index is None:
+                # a body the tracker was holding is still that person: when the
+                # camera moves, the hip jumps further than match_distance, so
+                # check the whole box before treating it as someone new
+                for index, track in enumerate(self.tracks):
+                    if index in taken or not track.held:
+                        continue
+                    if same_body(Person(track.landmarks, track.score, track.visible_core),
+                                 person):
+                        best_index = index
+                        break
+            if best_index is None:
                 # a body already matched this frame cannot be a second person:
                 # that would draw the same body twice and count it twice
                 if any(track.person_id in [kept.person_id for kept in matched]
@@ -126,6 +137,12 @@ class PresenceTracker:
                 # fades out over the hold, so the last known pose reads as "just now"
                 track.alpha = self.hold_alpha * (1.0 - (track.missing - 1) / max(1, self.hold_frames))
                 matched.append(track)
+
+        # A hold is for a gap where nobody is seen at all. While someone is
+        # actually being seen, an old skeleton kept from before would put a
+        # second body on screen, so it goes: one person must never look like two.
+        if any(not track.held for track in matched):
+            matched = [track for track in matched if not track.held]
 
         self.tracks = sorted(matched, key=lambda item: item.hip_centre()[0])
         for position, track in enumerate(self.tracks, start=1):

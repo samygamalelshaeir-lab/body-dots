@@ -36,8 +36,10 @@ class VideoCamera:
     """A camera whose frames come from a file, at the app's frame size."""
 
     def __init__(self, path: str | None, black_after: int | None = None,
-                 black_frames: int = 0):
+                 black_frames: int = 0, start_frame: int = 0):
         self.capture = cv2.VideoCapture(path) if path else None
+        if self.capture is not None and start_frame:
+            self.capture.set(cv2.CAP_PROP_POS_FRAMES, int(start_frame))
         self.black_after = black_after
         self.black_frames = black_frames
         self.reads = 0
@@ -114,6 +116,8 @@ def main(argv=None) -> int:
     parser.add_argument("--black-tail", type=int, default=0,
                         help="cover the camera after this many real frames")
     parser.add_argument("--black-frames", type=int, default=150)
+    parser.add_argument("--start-frame", type=int, default=0,
+                        help="skip to this frame in the source")
     args = parser.parse_args(argv)
 
     settings, _, _ = config_module.load()
@@ -126,7 +130,8 @@ def main(argv=None) -> int:
     detector = PoseDetector(asset_path(settings["model"]), settings)
     renderer = Renderer(settings, ArabicText(asset_path(FONT_NAME), int(settings["font_size"])))
     tracker = PresenceTracker(settings)
-    camera = VideoCamera(args.source, args.black_tail or None, args.black_frames)
+    camera = VideoCamera(args.source, args.black_tail or None, args.black_frames,
+                         args.start_frame)
     recorder = RecordingCv2(out, args.fps)
     total = args.frames + (args.black_frames if args.black_tail else 0)
     try:

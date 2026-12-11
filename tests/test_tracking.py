@@ -66,11 +66,15 @@ def test_a_person_walking_keeps_the_same_id():
     assert len(set(ids)) == 1, f"the walker kept changing identity: {ids}"
 
 
-def test_a_jump_too_far_away_is_a_new_person():
+def test_a_jump_too_far_away_is_a_new_person_and_the_old_one_is_dropped():
     tracker = PresenceTracker(SETTINGS)
     tracker.update([person(centre=(0.2, 0.5))], 1)
     state = tracker.update([person(centre=(0.8, 0.5))], 2)
-    assert len(state.persons) == 2, "a body across the frame is not the same person"
+    assert len(state.persons) == 1, "the body across the frame is the one on screen"
+    assert state.persons[0].hip_centre()[0] > 0.7, "the old position must not be kept"
+    # with nobody seen at all, the last skeleton is still kept for a moment
+    held = tracker.update([], 3)
+    assert len(held.persons) == 1 and held.persons[0].held
 
 
 def test_two_people_are_numbered_left_to_right():
@@ -100,3 +104,34 @@ def test_the_same_body_arriving_twice_is_counted_once():
     state = tracker.update([one, duplicate], 1)
     assert state.count == 1, f"counted {state.count} people"
     assert len(state.persons) == 1
+
+
+def test_a_held_body_that_moves_fast_is_the_same_person_not_a_new_one():
+    from tests.fakes import person
+
+    settings = dict(SETTINGS)
+    settings["hold_frames"] = 5
+    tracker = PresenceTracker(settings)
+    tracker.update([person(centre=(0.5, 0.5))], 1)
+    tracker.update([], 2)                       # lost for a frame, kept as a hold
+    state = tracker.update([person(centre=(0.66, 0.5))], 3)   # camera moved with them
+    assert state.count == 1, f"counted {state.count} people"
+    assert len(state.persons) == 1, "the held body must be picked up again, not doubled"
+
+
+def test_a_held_skeleton_is_not_drawn_on_top_of_a_live_one():
+    from bd.tracking import Tracked
+    from tests.fakes import person
+
+    settings = dict(SETTINGS)
+    settings["hold_frames"] = 5
+    tracker = PresenceTracker(settings)
+    live_body = person(centre=(0.52, 0.5))
+    stale_body = person(centre=(0.5, 0.5))
+    # the same person left behind as a held track, plus the live one
+    tracker.tracks = [Tracked(1, stale_body.landmarks, 0.9, 11),
+                      Tracked(2, live_body.landmarks, 0.9, 11)]
+    tracker.tracks[0].held = True
+    state = tracker.update([live_body], 1)
+    assert len(state.persons) == 1, f"drew {len(state.persons)} bodies"
+    assert not [track for track in state.persons if track.held]
