@@ -241,3 +241,22 @@ def test_a_line_reads_the_same_whichever_way_it_was_drawn():
     assert tilt_from_horizontal((0, 0), (100, 0)) == 0.0
     assert abs(tilt_from_vertical((0, 100), (0, 0))) < 1e-6
     assert abs(tilt_from_vertical((0, 100), (20, 0)) - 11.31) < 0.1
+
+
+def test_a_number_inside_the_error_of_the_edge_is_not_called_out_of_range():
+    """A knee at 174 degrees with 2 degrees of camera error is at the limit, not outside."""
+    from bd.measure import Metric
+    knee = Metric("knee", "زاوية الركبة", 174.0, "درجة", normal_low=175.0, normal_high=180.0,
+                  normal_text="من 175 لـ 180", decimals=0, error=2.0)
+    assert knee.verdict() == "border"
+    assert knee.status_ar() == "على الحد"
+    knee.value = 171.0                       # further out than the error
+    assert knee.verdict() == "out"
+    assert knee.status_ar() == "برا المدى"
+    knee.value = 177.0
+    assert knee.verdict() == "in"
+    assert knee.status_ar() == "داخل المدى"
+    no_error = Metric("knee", "زاوية الركبة", 174.0, "درجة", normal_low=175.0,
+                      normal_high=180.0, normal_text="من 175 لـ 180", decimals=0)
+    assert no_error.verdict() == "out"       # no stated error, so the range decides
+    assert Metric("x", "بلا مدى", 3.0, "×").verdict() is None

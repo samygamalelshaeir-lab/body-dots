@@ -177,9 +177,8 @@ def build_report(measurement: Measurement, out_path: str | Path,
     for metric in measurement.metrics:
         if metric.key == "bmi":
             continue                      # it is already in the summary above
-        verdict = metric.in_range()
-        colour = (0.1, 0.1, 0.12) if verdict is None else ((0.1, 0.45, 0.2) if verdict
-                                                          else (0.65, 0.2, 0.1))
+        colour = {"in": (0.1, 0.45, 0.2), "border": (0.72, 0.48, 0.05),
+                  "out": (0.65, 0.2, 0.1)}.get(metric.verdict(), (0.1, 0.1, 0.12))
         writer.table_row([metric.name, metric.value_text(), metric.normal_text or "-",
                           metric.status_ar(), metric.confidence or "-"], colour=colour)
     writer.line(measure.CONFIDENCE_LEGEND, size=8, gap=16, colour=(0.35, 0.35, 0.4))
@@ -190,6 +189,7 @@ def build_report(measurement: Measurement, out_path: str | Path,
     writer.line("لو رقم طلع برا المدى", size=14, gap=8, bold=True)
     for note in (
         "برا المدى معناه إن الرقم مختلف عن المدى المنشور، ومش معناه إن فيه مرض.",
+        "ولو الحالة «على الحد»، فالرقم برا المدى بفرق أصغر من خطأ القياس نفسه، فمش ممكن نأكد إنه برا المدى.",
         "لو الرقم برا المدى بشكل واضح، أو معاه ألم أو إحساس بعدم الراحة، اعرض التقرير ده على دكتور أو أخصائي علاج طبيعي.",
         "البرنامج مش بيشخّص ومش بيقول نسبة خطر، وبيسيب القرار لحد مختص شافك.",
     ):
@@ -243,6 +243,8 @@ def build_report(measurement: Measurement, out_path: str | Path,
         ("القيمة", "الرقم اللي طلع من صورتك، بالوحدة المكتوبة جنبه."),
         ("المدى المنشور", "الرقم اللي بنقارن بيه، ومصدره مكتوب تحت في المصادر."),
         ("الحالة", "داخل المدى أو برا المدى. والشرطة معناها إن مفيش مدى منشور للمقارنة."),
+        ("على الحد", "الرقم برا المدى بالحاجة البسيطة، لكن الفرق أصغر من نسبة الخطأ في القياس، "
+                     "فمش ممكن نقول إنه برا المدى بثقة."),
     ):
         writer.line(f"{column}: {meaning}", size=10, gap=6)
     writer.line("ولو القيمة نفسها شرطة، يعني الحاجة دي مش مقاسة لسه، والسبب مكتوب في "

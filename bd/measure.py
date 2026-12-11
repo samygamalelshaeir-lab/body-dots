@@ -63,6 +63,7 @@ class Metric:
     note: str = ""
     decimals: int = 1
     confidence: str = ""      # how much to trust the number, in one short word
+    error: float = 0.0        # this measurement's own uncertainty, in its own unit
 
     def __post_init__(self) -> None:
         if not self.confidence:
@@ -77,12 +78,33 @@ class Metric:
             return False
         return True
 
+    def verdict(self) -> str | None:
+        """"in", "border", "out", or None when there is nothing to compare.
+
+        "border" is a value just outside the range but inside the measurement's
+        own error: the camera cannot tell it apart from the edge of the range,
+        so saying it is out of range would claim more than the number supports.
+        """
+        inside = self.in_range()
+        if inside is None:
+            return None
+        if inside:
+            return "in"
+        if not self.error or self.value is None:
+            return "out"
+        gaps = []
+        if self.normal_low is not None and self.value < self.normal_low:
+            gaps.append(self.normal_low - self.value)
+        if self.normal_high is not None and self.value > self.normal_high:
+            gaps.append(self.value - self.normal_high)
+        return "border" if gaps and min(gaps) <= self.error else "out"
+
     def status_ar(self) -> str:
         """One word in the status column, or a dash when there is nothing to compare."""
-        verdict = self.in_range()
+        verdict = self.verdict()
         if verdict is None:
             return "—"
-        return "داخل المدى" if verdict else "برا المدى"
+        return {"in": "داخل المدى", "border": "على الحد", "out": "برا المدى"}[verdict]
 
     def value_text(self) -> str:
         if self.value is None:
@@ -374,7 +396,7 @@ def measure_side(person, frame_size: tuple[int, int]) -> Measurement:
     result.metrics.append(Metric(
         "cva", "زاوية الرأس والرقبة (من الجنب)", angle, "درجة",
         normal_low=50.0, normal_high=None, normal_text="50 درجة أو أكتر", decimals=0,
-        source_key="cva",
+        source_key="cva", error=2.0,
         method=("الزاوية بين خط من الكتف لأذنك والخط الأفقي، من صورة جانبية. "
                 "المعتمد في الأبحاث بيستخدم نتوء الأذن وفقرة C7، وهنا بنستخدم نقطة "
                 "الأذن والكتف من الموديل."),
@@ -412,7 +434,7 @@ def measure(person, frame_size: tuple[int, int], profile: dict | None = None,
     result.metrics.append(Metric(
         "shoulder_tilt", "ميل الكتفين", shoulder_tilt, "درجة",
         normal_low=None, normal_high=2.0, normal_text="أقل من 2 درجة",
-        source_key="posture_standard",
+        source_key="posture_standard", error=2.0,
         method="الزاوية بين خط الكتفين والأفقي، من نقطتي الكتف في الصورة.",
     ))
 
@@ -425,7 +447,7 @@ def measure(person, frame_size: tuple[int, int], profile: dict | None = None,
     result.metrics.append(Metric(
         "trunk_tilt", "ميل الجذع", trunk_tilt, "درجة",
         normal_low=None, normal_high=2.0, normal_text="أقل من 2 درجة",
-        source_key="posture_standard",
+        source_key="posture_standard", error=2.0,
         method="الزاوية بين خط من منتصف الحوض لمنتصف الكتفين والخط الرأسي.",
     ))
 
@@ -435,7 +457,7 @@ def measure(person, frame_size: tuple[int, int], profile: dict | None = None,
         result.metrics.append(Metric(
             "leg_length_diff", "فرق طول الرجلين", leg_diff_mm, "مم",
             normal_low=None, normal_high=20.0, normal_text="حتى 20 مم (المتوسط 5 مم)",
-            source_key="leg_length", decimals=0,
+            source_key="leg_length", decimals=0, error=5.0,
             method="فرق ارتفاع الكاحلين في الصورة، محوّل من البكسل بمعايرة الطول.",
             note=("القياس من صورة مش أشعة، فخُد الرقم كمؤشر مش كتشخيص. ولو رجل قدام "
                   "التانية الرقم يطلع أكبر من حقيقته."),
@@ -475,7 +497,7 @@ def measure(person, frame_size: tuple[int, int], profile: dict | None = None,
         result.metrics.append(Metric(
             f"knee_angle_{side}", f"زاوية الركبة ({label})", angle, "درجة",
             normal_low=175.0, normal_high=180.0, normal_text="من 175 لـ 180 درجة وانت واقف",
-            decimals=0,
+            decimals=0, error=2.0,
             method="الزاوية عند الركبة بين الفخذ والساق.",
             note="لازم تكون واقف مستقيم ومش مايل على رجل واحدة.",
         ))
@@ -494,7 +516,7 @@ def measure(person, frame_size: tuple[int, int], profile: dict | None = None,
     # height itself, so the report shows where the centimetres came from
     result.metrics.insert(0, Metric(
         "height", "الطول", height_cm, "سم",
-        normal_text="مفيش مدى منشور", decimals=1,
+        normal_text="مفيش مدى منشور", decimals=1, error=3.0,
         method=("الطول محسوب من المسافة بين الكاحل والعين في الصورة، مضروبة في معايرة "
                 "انت عملتها بنفسك مرة واحدة (طولك انت)."),
         note=("من غير المعايرة مفيش سنتيمترات خالص، والبرنامج مبيخمّنش."
