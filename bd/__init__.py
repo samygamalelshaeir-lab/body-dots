@@ -12,4 +12,4 @@ from .render import Renderer
 
 __all__ = ["DEFAULTS", "load", "merge", "PoseDetector", "Person",
            "POSE_CONNECTIONS", "PresenceTracker", "PresenceState", "Renderer"]
-__version__ = "3.1.4"
+__version__ = "3.1.5"
