@@ -100,6 +100,23 @@ DEFAULTS: dict = {
     "title_font_size": 30,
     "window_name": "Body Dots",
     "hotkeys": {"quit": "esc", "quit_alt": "q", "hud": "h"},
+
+    # --- security mode (t key) -------------------------------------------
+    # Off until the mode is switched on. The token can also come from
+    # BODYDOTS_TELEGRAM_TOKEN and the chat id from BODYDOTS_TELEGRAM_CHAT, so
+    # it never has to be written into this file.
+    "security": {
+        "clips_dir": "clips",
+        "prebuffer_seconds": 5.0,
+        "post_seconds": 3.0,
+        "max_clip_seconds": 180.0,
+        "retention_days": 7,
+        "port": 8765,
+        "camera_name": "كاميرا اللابتوب",
+        "telegram_token": "",
+        "telegram_chat_id": "",
+        "alert_repeat_seconds": 600.0,
+    },
 }
 
 #: values a hand-edited file must never break

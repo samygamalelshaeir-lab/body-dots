@@ -20,9 +20,13 @@ from __future__ import annotations
 
 import html
 import json
+import os
+import queue
 import socket
 import threading
 import time
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -42,6 +46,13 @@ DEFAULTS = {
     "port": 8765,
     "snapshot_quality": 80,
     "fps": 20.0,
+    # The phone alert. Off until a token and a chat id exist, and the token is
+    # read from the settings or from BODYDOTS_TELEGRAM_TOKEN, never from the
+    # code and never written to a log.
+    "telegram_token": "",
+    "telegram_chat_id": "",
+    "alert_repeat_seconds": 600.0,
+    "camera_name": "كاميرا اللابتوب",
 }
 
 
@@ -87,6 +98,65 @@ class Event:
         }
 
 
+class TelegramAlert:
+    """Send one photo and one line to a phone, over Telegram.
+
+    Best effort by design: a failed send never touches the recording. The token
+    is a secret, so every message this class logs or raises has the token
+    scrubbed out of it before it goes anywhere.
+    """
+
+    API = "https://api.telegram.org/bot{token}/sendPhoto"
+
+    def __init__(self, token: str = "", chat_id: str = "", log=None,
+                 timeout: float = 10.0, api: str | None = None):
+        self.token = str(token or os.environ.get("BODYDOTS_TELEGRAM_TOKEN", "")).strip()
+        self.chat_id = str(chat_id or os.environ.get("BODYDOTS_TELEGRAM_CHAT", "")).strip()
+        self.log = log or (lambda text: None)
+        self.timeout = timeout
+        self.api = api or self.API
+
+    @property
+    def ready(self) -> bool:
+        return bool(self.token and self.chat_id)
+
+    def scrub(self, text) -> str:
+        text = str(text)
+        return text.replace(self.token, "***") if self.token else text
+
+    def send(self, photo: bytes, caption: str) -> bool:
+        if not self.ready or not photo:
+            return False
+        boundary = "----bodydots" + str(int(time.time() * 1000))
+        parts = []
+        for name, value in (("chat_id", self.chat_id), ("caption", caption)):
+            parts.append(
+                f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n"
+                f"{value}\r\n".encode("utf-8"))
+        parts.append(
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"photo\"; "
+            f"filename=\"event.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".encode("utf-8"))
+        parts.append(photo)
+        parts.append(f"\r\n--{boundary}--\r\n".encode("utf-8"))
+        body = b"".join(parts)
+        url = self.api.format(token=self.token)
+        request = urllib.request.Request(url, data=body, method="POST", headers={
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "Content-Length": str(len(body)),
+        })
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                ok = 200 <= response.status < 300
+            self.log("telegram: sent" if ok else "telegram: send refused")
+            return ok
+        except urllib.error.HTTPError as error:
+            self.log(f"telegram: failed (HTTP {error.code})")
+            return False
+        except Exception as error:                      # network, DNS, timeout
+            self.log(f"telegram: failed ({self.scrub(type(error).__name__)})")
+            return False
+
+
 class SecurityMode:
     """The watcher. One instance per app run, fed every frame."""
 
@@ -115,6 +185,15 @@ class SecurityMode:
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self._last_sweep = 0.0
+        self.alert = TelegramAlert(self.settings.get("telegram_token", ""),
+                                   self.settings.get("telegram_chat_id", ""),
+                                   log=self.log)
+        self._alert_queue: queue.Queue = queue.Queue(maxsize=8)
+        self._alert_thread: threading.Thread | None = None
+        self._alerted = False
+        self._alert_second = False
+        self.alerts_sent = 0
+        self.alerts_failed = 0
         self.load_existing()
 
     # ---------------------------------------------------------------- storage
@@ -254,7 +333,18 @@ class SecurityMode:
             if ok:
                 snap.write_bytes(data.tobytes())
                 event.snapshot = snap
+        self._alerted = False
+        self._alert_second = False
         self.log(f"security: event started ({source}) {event.clip.name}")
+        if event.snapshot is not None and self.alert.ready:
+            when = datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M:%S")
+            camera = self.settings.get("camera_name", "")
+            caption = f"حد قدام الكاميرا · {when} · {camera}"
+            try:
+                self._post_alert(event.snapshot.read_bytes(), caption)
+                self._alerted = True
+            except OSError as error:
+                self.log(f"telegram: snapshot unreadable ({type(error).__name__})")
 
     # ------------------------------------------------------------------ frames
     def on_frame(self, frame: np.ndarray, person_present: bool,
@@ -280,6 +370,13 @@ class SecurityMode:
                 self.trigger("camera", frame)
             else:
                 self._write(frame)
+                if (self._alerted and not self._alert_second
+                        and self._current.duration >= float(self.settings["alert_repeat_seconds"])
+                        and self._current.snapshot is not None):
+                    self._alert_second = True
+                    when = datetime.fromtimestamp(self._current.started).strftime("%H:%M:%S")
+                    self._post_alert(self._current.snapshot.read_bytes(),
+                                     f"لسه في حد قدام الكاميرا من {when}")
                 if self._current.duration >= float(self.settings["max_clip_seconds"]):
                     self._close_clip()
                     self.trigger("camera", frame)
@@ -292,6 +389,28 @@ class SecurityMode:
 
         if now - self._last_sweep > 600:
             self.sweep(now)
+
+    def _alert_worker(self) -> None:
+        while True:
+            item = self._alert_queue.get()
+            if item is None:
+                return
+            photo, caption = item
+            ok = self.alert.send(photo, caption)
+            self.alerts_sent += 1 if ok else 0
+            self.alerts_failed += 0 if ok else 1
+
+    def _post_alert(self, photo: bytes, caption: str) -> None:
+        """Queue the phone alert. The clip is already on disk by now."""
+        if not self.alert.ready:
+            return
+        if self._alert_thread is None:
+            self._alert_thread = threading.Thread(target=self._alert_worker, daemon=True)
+            self._alert_thread.start()
+        try:
+            self._alert_queue.put_nowait((photo, caption))
+        except queue.Full:
+            self.log("telegram: skipped, queue full")
 
     def note_camera(self, ok: bool) -> None:
         if ok != self.camera_ok:
