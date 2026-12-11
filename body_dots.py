@@ -285,6 +285,19 @@ def self_test(settings: dict, image: str | None = None, out: str | None = None,
         finally:
             detector.close()
 
+        # the PDF report is the newest thing in the build and it pulls
+        # ReportLab inside the exe, so the frozen self-test proves it can write
+        # one instead of waiting for a user to press m on Windows
+        import tempfile
+
+        from bd import measure as measure_module
+        from bd import report as report_module
+
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "selftest.pdf"
+            report_module.build_report(measure_module.Measurement(), target, {})
+            details["pdf_bytes"] = target.stat().st_size
+
         details["ok"] = True
         code = 0
     except Exception as exc:  # a broken build must say why, not crash silently

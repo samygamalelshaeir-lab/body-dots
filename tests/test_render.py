@@ -178,3 +178,17 @@ def test_the_report_key_is_offered_only_after_a_report_exists():
     assert not getattr(renderer, "report_ready", False)
     renderer.report_ready = True
     assert LABEL_REPORT_HINT.strip() in (LABEL_MEASURE_HINT + LABEL_REPORT_HINT)
+
+
+def test_on_screen_text_is_arabic_apart_from_the_key_names():
+    import re
+
+    from bd import render
+
+    allowed = {"Esc", "Enter", "m", "s", "c", "w", "o", "h", "q", "PDF"}
+    texts = {name: value for name, value in vars(render).items()
+             if name.startswith("LABEL_") and isinstance(value, str)}
+    for name, text in texts.items():
+        # {count} and friends are filled in before anything is drawn
+        for token in re.findall(r"[A-Za-z]+", re.sub(r"\{[a-z_]+\}", "", text)):
+            assert token in allowed, f"English on screen: {token!r} in {name}"

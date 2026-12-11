@@ -73,6 +73,17 @@ def test_a_walker_crossing_the_frame_is_never_dropped():
     assert len(run.frames) == 14
 
 
+def test_self_test_proves_the_pdf_report_can_be_written():
+    with tempfile.TemporaryDirectory() as folder:
+        target = Path(folder) / "selftest.json"
+        with contextlib.redirect_stdout(io.StringIO()):
+            run = run_app([], frames=0, argv=["--self-test", "--report", str(target)])
+        assert run.exit_code == 0, f"self-test failed: {run.exit_code}"
+        details = json.loads(target.read_text(encoding="utf-8"))
+    assert details["ok"] is True
+    assert details.get("pdf_bytes", 0) > 5000, f"no PDF written by the self-test: {details}"
+
+
 def test_self_test_writes_a_report():
     with tempfile.TemporaryDirectory() as folder:
         report = Path(folder) / "report.json"
