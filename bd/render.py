@@ -11,6 +11,8 @@ Arabic.
 
 from __future__ import annotations
 
+import math
+
 import cv2
 import numpy as np
 
@@ -182,11 +184,18 @@ class Renderer:
         nose = points[0]
         left_shoulder, right_shoulder = points[11], points[12]
         if nose[2] >= visibility_min and left_shoulder[2] >= visibility_min and right_shoulder[2] >= visibility_min:
-            span = ((left_shoulder[0] - right_shoulder[0]) ** 2
-                    + (left_shoulder[1] - right_shoulder[1]) ** 2) ** 0.5
-            radius = max(6, min(int(span * 0.62), int(height * 0.10)))
+            radius = self.head_radius(track, width, height)
             weight = min(strength(nose[2]), strength(left_shoulder[2]))
             self._dot(frame, nose[0], nose[1], radius, shade(base, 0.2 + 0.5 * weight), 1)
+
+    def head_radius(self, track, width: int, height: int) -> int:
+        """The ring drawn round the head, from the shoulder width in pixels."""
+        points = track.landmarks
+        if len(points) < 13:
+            return 0
+        left, right = points[11], points[12]
+        span = math.hypot((left[0] - right[0]) * width, (left[1] - right[1]) * height)
+        return max(6, min(int(span * 0.62), int(height * 0.10)))
 
     # -- frame -------------------------------------------------------------
     def draw(self, state, size: tuple[int, int], fps: float = 0.0,
@@ -386,18 +395,25 @@ class Renderer:
 
         # name each person when there is more than one
         if state.count > 1:
+            floor = 16 + panel_height + 46          # under the status panel
             for track in state.persons:
                 if track.held:
                     continue
-                top = track.top_point()
-                x, y = int(top[0] * width), int(top[1] * height)
-                # keep the label clear of the status panel in the corner
-                y = max(y, 16 + panel_height + 52)
-                x = max(20, min(width - 20, x))
-                if 0 <= x <= width and 0 <= y <= height:
-                    self.text.draw(frame, LABEL_PERSON.format(number=track.person_id),
-                                   (x, max(18, y - 14)), shade(TEXT, 0.85),
-                                   anchor="cb", size=self.small_size)
+                nose = track.landmarks[0]
+                cx, cy = int(nose[0] * width), int(nose[1] * height)
+                radius = self.head_radius(track, width, height)
+                label = LABEL_PERSON.format(number=track.person_id)
+                if cy - radius - 10 >= floor:        # room above the head ring
+                    self.text.draw(frame, label, (max(20, min(width - 20, cx)),
+                                                  cy - radius - 10),
+                                   shade(TEXT, 0.85), anchor="cb", size=self.small_size)
+                else:                                # no room: beside the ring
+                    side = -1 if cx > width // 2 else 1
+                    x = cx + side * (radius + 10)
+                    self.text.draw(frame, label, (max(24, min(width - 24, x)),
+                                                  max(cy, floor)),
+                                   shade(TEXT, 0.85),
+                                   anchor="rc" if side < 0 else "lc", size=self.small_size)
 
         # bottom hint
         measure_hint = LABEL_MEASURE_HINT + (LABEL_REPORT_HINT if getattr(self, "report_ready", False) else "")

@@ -72,6 +72,13 @@ def main() -> int:
     sideways = frame_from_photo(load_photo("/downloads/photos/walk_street.jpg"), WIDTH, HEIGHT)
     screens["side_result"] = run(quick, sideways, {1: ord("s")}, 4,
                                  profile={"height_cm": 178.0, "cm_per_px": 0.35})
+    # a body that just left the frame, two people at once, and the hidden hud
+    leaving = dict(settings)
+    leaving["hold_frames"] = 12
+    screens["last_known"] = run(leaving, photo, {}, 2)
+    both = frame_from_photo(load_photo("/downloads/photos/table_event.jpg"), WIDTH, HEIGHT)
+    screens["two_people"] = run(settings, both, {}, 4)
+    screens["hud_hidden"] = run(settings, photo, {1: ord("h")}, 3)
     blocked = dict(settings)
     blocked["camera_blocked_frames"] = 3
     screens["camera_blocked"] = run(blocked, black, {}, 6)

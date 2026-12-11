@@ -5,3 +5,5 @@ numpy
 pillow
 arabic-reshaper
 python-bidi
+# the report tests build a real PDF, and the app's self-test does too
+reportlab
