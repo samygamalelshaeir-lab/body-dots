@@ -43,9 +43,10 @@
 | `w` | الوزن: اكتب وزنك بالكيلوجرام وبعدين Enter |
 | `m` | قياس + تقرير PDF |
 | `s` | قراءة من الجنب: زاوية الراس والرقبة (عدّاد 3 ثواني) |
-| `b` | صورة الكاميرا باهتة تحت النقط (تاني وتالت مرة يرجّع الخلفية الغامقة) |
+| `b` | صورة الكاميرا باهتة تحت النقط (دوس `b` تاني ترجع للخلفية الغامقة) |
 | `a` | الزوايا على الجسم: زاوية الركبة وقوسها، وخط أفقي مرجعي عند الكتفين، وميل الجذع |
 | `o` | يفتح آخر تقرير اتكتب |
+| `t` | وضع الأمان: المراقبة والمقاطع والإشعار على التليفون (التفاصيل تحت) |
 
 ### اللي مكتوب في النافذة
 
@@ -118,8 +119,11 @@
 ### التحقق من الملف (SHA-256)
 
 ```
-4321f6a014d0fc839a8dc7d6ac4a6a11b813192ad7734a62cbd4e57297315941
+28c7c791d9c79b74a05d1c3a03a14b6bb73d56706606e4e574a9343b701d727d
 ```
+
+حجم الملف 114,560,184 بايت (حوالي 109 ميجا). لو الحجم مش هو، الملف ناقص أو مش هو
+اللي اتنشر.
 
 افتح PowerShell في مجلد التنزيل واكتب:
 
@@ -240,7 +244,7 @@ python tests/run_tests.py
 
 ```bash
 pip install pyinstaller
-python scripts/make_version_info.py --ref v3.0.1 --out build/version_info.txt
+python scripts/make_version_info.py --ref v3.1.5 --out build/version_info.txt
 python -m PyInstaller --onefile --noconsole --name BodyDots ^
   --version-file build/version_info.txt ^
   --add-data "assets/NotoNaskhArabic-Regular.ttf;assets" ^
@@ -252,7 +256,7 @@ python -m PyInstaller --onefile --noconsole --name BodyDots ^
 ```
 
 النتيجة في `dist/BodyDots.exe`. الـ workflow في `.github/workflows/build-exe.yml`
-بيعمل ده أوتوماتيك على ويندوز لما أدفع تاج زي `v3.0.1`، وبيرفع الملف على Releases،
+بيعمل ده أوتوماتيك على ويندوز لما أدفع تاج زي `v3.1.5`، وبيرفع الملف على Releases،
 وكمان بيشغّل `BodyDots.exe --self-test` على النسخة المبنية ويتأكد من التقرير اللي
 كتبه قبل ما يرفعها.
 
