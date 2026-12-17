@@ -1,12 +1,34 @@
 # Body Dots
 
+**A Windows app that opens your webcam, draws whoever is in front of the laptop as dots
+joined by lines, then measures how they stand and writes an Arabic PDF report. For anyone
+who wants to see their whole body on screen without touching the laptop, with no account
+and no internet.**
+
+![Two people in frame, one half hidden behind furniture, both drawn as dots with the hidden joints fainter](docs/shots/partly-hidden.png)
+
 I am Samy, a computer science student. This program sees whoever is standing in front
 of the camera and draws them on screen as dots joined by lines, without you touching
 the laptop, then it works out a few measurements and writes a PDF report in Arabic.
 
 Free and open source (MIT). No paid API, no account, and nothing is uploaded anywhere.
 
-![A person far from the camera](docs/shots/distance.png)
+## Get it running
+
+1. Open the download page:
+   <https://github.com/samygamalelshaeir-lab/body-dots/releases/latest>
+2. Download `BodyDots.exe` from the **Assets** section.
+3. Double click it. Windows may say "Windows protected your PC": click **More info**,
+   then **Run anyway**. That is only because the file is not code signed, and it happens
+   with any unsigned program. Do not change your machine's protection settings to run a
+   program from someone you do not know.
+4. Press `c` and type your height in centimetres once, then Enter. After that, press `m`
+   while you stand in front of the camera and the PDF report is written next to the
+   program.
+
+No account, no setup and no internet after the download. A longer walkthrough with
+screenshots is in [docs/INSTALL.md](docs/INSTALL.md), and the SHA-256 to check the file
+you downloaded is under [Checking the file](#checking-the-file-sha-256).
 
 ## Why I built it
 
@@ -117,19 +139,7 @@ frames per second in an empty room. The farthest distance where a person was tra
 steadily was 17.7 metres, which is the best case for an ordinary laptop camera against
 a dark background, not a promise for every room.
 
-## Download
-
-1. Open the download page: <https://github.com/samygamalelshaeir-lab/body-dots/releases/latest>
-2. Download `BodyDots.exe` from the Assets section.
-3. Double click it. No setup and no questions: it opens the camera and runs.
-
-> **Before you run it:** the file is not code signed, so SmartScreen may say "Windows
-> protected your PC": click **More info** and then **Run anyway**. On machines with
-> Smart App Control on, Windows may block it outright with no "Run anyway" button,
-> and that happens with any unsigned program. Do not change your machine's protection
-> settings to run a program from someone you do not know.
-
-### Checking the file (SHA-256)
+## Checking the file (SHA-256)
 
 ```
 28c7c791d9c79b74a05d1c3a03a14b6bb73d56706606e4e574a9343b701d727d
@@ -329,3 +339,7 @@ version people download, and I work in Python and Flutter.
 
 I am looking for an internship in Flutter, web or security, remote or in Egypt. If you
 have a place or some advice, I am on GitHub.
+
+---
+
+If this was useful to you, a star on the repository helps other people find it.
