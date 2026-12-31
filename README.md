@@ -6,6 +6,14 @@ the laptop, then it works out a few measurements and writes a PDF report in Arab
 
 Free and open source (MIT). No paid API, no account, and nothing is uploaded anywhere.
 
+| | |
+|---|---|
+| **Download** | [BodyDots.exe v3.1.5](https://github.com/samygamalelshaeir-lab/body-dots/releases/latest) (Windows, about 109 MB, no install) |
+| **Runs on** | Windows 10 and 11, or Python 3.9 to 3.12 |
+| **Written in** | Python: MediaPipe Pose Landmarker, OpenCV, Pillow for the Arabic text, ReportLab for the PDF, PyInstaller |
+| **Licence** | MIT |
+| **What it is not** | a medical device, and it does not diagnose |
+
 ![A person far from the camera](docs/shots/distance.png)
 
 ## Why I built it
